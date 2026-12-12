@@ -599,6 +599,7 @@ class CredentialManager {
     }
 
     // Environment-variable based configuration (see utils/ai-text-service.js)
+    if (process.env.AI_PROVIDER === 'anthropic' && process.env.ANTHROPIC_API_KEY) return true;
     const envKeys = [
       ...Object.values(PROVIDERS).map(p => p.envKey),
       ...Object.values(PROVIDERS).map(p => p.baseURLEnvKey).filter(Boolean),

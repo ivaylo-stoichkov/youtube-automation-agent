@@ -107,6 +107,12 @@ class AITextService {
   }
 
   _init(credentials, allowEnv = true) {
+    // Direct Anthropic API, chosen explicitly so that a stray ANTHROPIC_API_KEY
+    // in the system environment never starts billing on its own.
+    if (allowEnv && process.env.AI_PROVIDER === 'anthropic' && process.env.ANTHROPIC_API_KEY) {
+      return this._initAnthropic(process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_MODEL);
+    }
+
     const provider = credentials.aiProvider?.provider;
     const apiKey = credentials.aiProvider?.apiKey;
     const model = credentials.aiProvider?.model;
@@ -182,6 +188,43 @@ class AITextService {
     }
   }
 
+  _initAnthropic(apiKey, model) {
+    const Anthropic = require('@anthropic-ai/sdk');
+    this.anthropic = new Anthropic({ apiKey });
+    this.defaultModel = model || 'claude-opus-5-5';
+    this.model = this.defaultModel;
+    this.providerName = 'Anthropic';
+    this.logger.info(`Anthropic initialized (model: ${this.model})`);
+  }
+
+  async _generateAnthropicText(model, prompt, maxTokens) {
+    // Thinking counts against max_tokens, so the small budgets the agents ask
+    // for would cut replies off. Current models reject temperature.
+    const request = {
+      model,
+      max_tokens: Math.max(maxTokens, 16000),
+      messages: [{ role: 'user', content: prompt }],
+    };
+    // Models with safety classifiers can retry a declined request on a fallback.
+    if (/^claude-(opus-5|sonnet-5-5|fable-5)/.test(model)) {
+      request.betas = ['server-side-fallback-2026-07-01'];
+      request.fallbacks = 'default';
+    }
+
+    const response = await this.anthropic.beta.messages.stream(request).finalMessage();
+    if (response.stop_reason === 'refusal') {
+      throw new Error('Anthropic declined this request. Rephrase the topic and try again.');
+    }
+    if (response.stop_reason === 'max_tokens') {
+      throw new Error('Anthropic ran out of output tokens before finishing the reply.');
+    }
+    const text = response.content.filter(block => block.type === 'text').map(block => block.text).join('');
+    if (!this._hasText(text)) {
+      throw new Error('Anthropic returned an empty response.');
+    }
+    return text;
+  }
+
   setModelOverride(model) {
     const trimmed = String(model || '').trim();
     this.model = trimmed || this.defaultModel || this.model;
@@ -220,6 +263,10 @@ class AITextService {
         throw new Error(this._geminiEmptyResponseMessage(response));
       }
       return text;
+    }
+
+    if (this.anthropic) {
+      return this._generateAnthropicText(model, prompt, maxTokens);
     }
 
     if (!this.client) {
@@ -319,7 +366,7 @@ class AITextService {
   }
 
   isAvailable() {
-    return !!(this.client || this.gemini);
+    return !!(this.client || this.gemini || this.anthropic);
   }
 }
 

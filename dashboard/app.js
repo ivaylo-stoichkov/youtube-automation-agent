@@ -1251,7 +1251,7 @@ function renderClaimEditor(claim = {}, sources = [], disabled = false) {
   </article>`;
 }
 
-function renderProvenanceEditor(provenance = {}, canReview = true) {
+function renderProvenanceEditor(provenance = {}, canReview = true, channelMadeForKids = false) {
   const sources = provenance.sources || [];
   const claims = provenance.claims || [];
   const summary = provenance.summary || {};
@@ -1263,6 +1263,7 @@ function renderProvenanceEditor(provenance = {}, canReview = true) {
     <div class="provenance-toolbar"><strong>Claims</strong>${canReview ? '<button type="button" class="text-button" data-add-provenance-claim>Add claim +</button>' : ''}</div>
     <div id="provenance-claims" class="provenance-list">${claims.map(claim => renderClaimEditor(claim, sources, !canReview)).join('') || '<p class="empty-inline">No externally verifiable claims declared.</p>'}</div>
     <label class="toggle disclosure-toggle"><input id="contains-synthetic-media" type="checkbox" ${provenance.containsSyntheticMedia ? 'checked' : ''} ${canReview ? '' : 'disabled'}><span></span> Contains realistic altered or synthetic media requiring YouTube disclosure</label>
+    <label class="toggle disclosure-toggle"><input id="made-for-kids" type="checkbox" ${(provenance.madeForKids ?? channelMadeForKids) ? 'checked' : ''} ${canReview ? '' : 'disabled'}><span></span> Made for kids (declared to YouTube for this video)</label>
     ${canReview ? '<button type="button" class="button secondary" data-save-provenance>Save evidence review</button>' : ''}
   </section>`;
 }
@@ -1505,6 +1506,7 @@ async function openContent(productionId) {
           </div>
         </div>
         <footer class="review-actions">
+          ${!item.schedule || ['cancelled', 'failed'].includes(item.schedule.status) ? `<button type="button" class="button danger" data-delete-content="${escapeHTML(item.id)}" ${demo ? 'disabled' : ''}>Delete video</button>` : ''}
           ${canReview ? `
             <button type="button" class="button danger" data-reject-content="${escapeHTML(item.id)}">Reject</button>
             <button type="button" class="button ghost" data-retry-content="${escapeHTML(item.id)}" ${demo ? 'disabled' : ''}>Regenerate</button>
@@ -1516,7 +1518,7 @@ async function openContent(productionId) {
     const sections = [
       ['details', 'Details', details],
       ['scenes', 'Scenes', renderSceneEditor(item, canReview)],
-      ['evidence', 'Evidence', renderProvenanceEditor(item.provenance, !evidenceLocked)],
+      ['evidence', 'Evidence', renderProvenanceEditor(item.provenance, !evidenceLocked, item.channelMadeForKids)],
       ['shorts', 'Shorts', renderShortsStudio(item)],
       ['packaging', 'Packaging', renderFeedSimulatorPanel(item) + renderDiscoverabilityPanel(item)],
       ['distribution', 'Distribution', renderLocalizationPanel(item) + renderExportPackPanel(item) + renderRunReceiptPanel(item)]
@@ -1676,7 +1678,8 @@ function provenanceFormData() {
   return {
     sources,
     claims,
-    containsSyntheticMedia: $('#contains-synthetic-media')?.checked || false
+    containsSyntheticMedia: $('#contains-synthetic-media')?.checked || false,
+    madeForKids: $('#made-for-kids')?.checked
   };
 }
 
@@ -2123,6 +2126,16 @@ document.addEventListener('click', async event => {
     try {
       await mutate(`/api/content/${encodeURIComponent(deleteSchedule.dataset.deleteSchedule)}/schedule`, 'DELETE', undefined, 'Schedule deleted; generated content was kept.');
       await openContent(deleteSchedule.dataset.deleteSchedule);
+    } catch (_error) { /* toast already shown */ }
+    return;
+  }
+
+  const remove = event.target.closest('[data-delete-content]');
+  if (remove) {
+    if (!confirm('Permanently delete this video and its files? This cannot be undone.')) return;
+    try {
+      await mutate(`/api/content/${encodeURIComponent(remove.dataset.deleteContent)}`, 'DELETE', undefined, 'Video deleted.');
+      $('#content-dialog').close();
     } catch (_error) { /* toast already shown */ }
     return;
   }
