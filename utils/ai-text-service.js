@@ -1,5 +1,6 @@
 const OpenAI = require('openai');
 const { Logger } = require('./logger');
+const aiSettings = require('./ai-settings');
 
 const GEMINI_MODELS = [
   'gemini-4-hydrogen',
@@ -103,10 +104,43 @@ class AITextService {
     this.providerName = null;
     const allowEnv = options.allowEnvFallback !== false;
 
-    this._init(credentials || {}, allowEnv);
+    this.setup = { credentials: credentials || {}, allowEnv };
+    this.settingsVersion = aiSettings.version();
+    this._init(this.setup.credentials, allowEnv);
+  }
+
+  // A choice saved on the AI settings page applies without a restart.
+  _followSettings() {
+    if (!this.setup || this.settingsVersion === aiSettings.version()) return;
+    this.settingsVersion = aiSettings.version();
+    const override = this.model !== this.defaultModel ? this.model : null;
+    this.client = null;
+    this.gemini = null;
+    this.anthropic = null;
+    this.model = null;
+    this.defaultModel = null;
+    this.providerName = null;
+    this._init(this.setup.credentials, this.setup.allowEnv);
+    if (override) this.model = override;
+  }
+
+  _initChosen(choice) {
+    const model = choice.model || null;
+    if (choice.provider === 'anthropic' && process.env.ANTHROPIC_API_KEY) {
+      this._initAnthropic(process.env.ANTHROPIC_API_KEY, model || process.env.ANTHROPIC_MODEL);
+    } else if (choice.provider === 'openrouter' && process.env.OPENROUTER_API_KEY) {
+      this._initOpenAICompatible(PROVIDERS.openrouter, process.env.OPENROUTER_API_KEY, model);
+    } else if (choice.provider === 'gemini' && process.env.GEMINI_API_KEY) {
+      this._initGemini(process.env.GEMINI_API_KEY, model);
+    } else {
+      return false;
+    }
+    return true;
   }
 
   _init(credentials, allowEnv = true) {
+    if (allowEnv && this._initChosen(aiSettings.get().text)) return;
+
     // Direct Anthropic API, chosen explicitly so that a stray ANTHROPIC_API_KEY
     // in the system environment never starts billing on its own.
     if (allowEnv && process.env.AI_PROVIDER === 'anthropic' && process.env.ANTHROPIC_API_KEY) {
@@ -232,6 +266,7 @@ class AITextService {
   }
 
   async generateText(prompt, options = {}) {
+    this._followSettings();
     const model = options.model || this.model;
     const maxTokens = options.maxTokens || 2048;
     const temperature = options.temperature ?? 0.7;

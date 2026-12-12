@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const sharp = require('sharp');
 
 const ROLES = ['main', 'cast', 'off'];
-const LIMITS = { characters: 12, name: 30, description: 600, pictures: 4 };
+const LIMITS = { characters: 12, name: 30, description: 600, pictures: 4, poses: 12, pose: 120 };
 const ID = /^[0-9a-f]{12}$/;
 const SETTING = 'channel_characters';
 // The single character saved before there could be several.
@@ -56,6 +56,49 @@ class CharactersService {
     });
     await this.save(migrated);
     return migrated;
+  }
+
+  posePath(id, poseId) {
+    if (!ID.test(String(poseId))) throw fail('Pose not found', 404);
+    return this.imagePath(id).replace(/\.png$/, `-${poseId}.png`);
+  }
+
+  // The same character in another position, drawn from its main picture.
+  async addPose(id, label, generator) {
+    const { character } = await this.find(id);
+    const pose = { id: crypto.randomBytes(6).toString('hex'), label: clean(label, LIMITS.pose) };
+    if (!pose.label) throw fail('Choose or describe a pose');
+    if ((character.poses || []).length >= LIMITS.poses) throw fail(`A character can have ${LIMITS.poses} poses`);
+    const reference = await fs.readFile(this.imagePath(id)).catch(() => {
+      throw fail('Draw or add the main picture first');
+    });
+    const profile = await this.db.getChannelProfile() || {};
+    const rawPath = this.posePath(id, pose.id).replace(/\.png$/, '-raw.png');
+    try {
+      await generator.generateImage([
+        'Draw exactly the same character as in the attached picture: same head, hair, face, colours, clothes and art style. Only the pose, expression and camera angle change.',
+        `Pose: ${pose.label}`,
+        character.description ? `Character: ${character.description}` : '',
+        profile.visual_style ? `Art style: ${profile.visual_style}` : '',
+        'One single character, whole body in frame, centred on a plain white background. No text, letters, logos or watermarks.'
+      ].filter(Boolean).join('\n'), rawPath, { aspectRatio: '1:1', referenceImages: [reference] });
+      await sharp(await fs.readFile(rawPath)).resize(1024, 1024, { fit: 'inside' }).png().toFile(this.posePath(id, pose.id));
+    } finally {
+      await fs.rm(rawPath, { force: true });
+    }
+    // Read again: drawing takes a while and another change may have been saved.
+    const { list, character: latest } = await this.find(id);
+    latest.poses = [...(latest.poses || []), pose];
+    await this.save(list);
+    return pose;
+  }
+
+  async removePose(id, poseId) {
+    const { list, character } = await this.find(id);
+    if (!(character.poses || []).some(pose => pose.id === poseId)) throw fail('Pose not found', 404);
+    character.poses = character.poses.filter(pose => pose.id !== poseId);
+    await this.save(list);
+    await fs.rm(this.posePath(id, poseId), { force: true });
   }
 
   async save(list) {
@@ -178,6 +221,7 @@ class CharactersService {
       if (next) next.role = 'main';
     }
     await this.save(rest);
+    for (const pose of character.poses || []) await fs.rm(this.posePath(id, pose.id), { force: true });
     await fs.rm(this.imagePath(id), { force: true });
   }
 

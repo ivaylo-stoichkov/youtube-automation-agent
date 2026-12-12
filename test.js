@@ -1,3 +1,5 @@
+// Never spend real OpenRouter credit from the tests.
+process.env.OPENROUTER_API_KEY = '';
 const { Database } = require('./database/db');
 const { Logger } = require('./utils/logger');
 const { CredentialManager } = require('./utils/credential-manager');
@@ -40,6 +42,7 @@ class SystemTest {
       { name: 'Research and Provenance Desk', test: () => this.testProvenanceDesk() },
       { name: 'Channel Assets', test: () => this.testChannelAssets() },
       { name: 'Character Story Video', test: () => this.testCharacterStory() },
+      { name: 'AI Settings', test: () => this.testAISettings() },
       { name: 'DarkzSEO Discoverability Preflight', test: () => this.testDiscoverabilityPreflight() },
       { name: 'Open Issue Regressions', test: () => this.testOpenIssueRegressions() },
       { name: 'Reported Issue Fixes (#63, #65, #66)', test: () => this.testReportedIssueFixes() },
@@ -1680,6 +1683,45 @@ class SystemTest {
     }
   }
 
+  async testAISettings() {
+    const aiSettings = require('./utils/ai-settings');
+    const fs = require('fs').promises;
+    const { AIVideoGenerator } = require('./utils/ai-video-generator');
+    const directory = await fs.mkdtemp(path.join(require('os').tmpdir(), 'ai-settings-'));
+    try {
+      aiSettings.load(directory);
+      aiSettings.save({ voice: { provider: 'openrouter', openrouterVoice: 'Puck' } });
+      if (aiSettings.load(directory).voice.openrouterVoice !== 'Puck') throw new Error('The choice was not saved');
+      let refused = false;
+      try { aiSettings.save({ pictures: { provider: 'nobody' } }); } catch (_error) { refused = true; }
+      if (!refused) throw new Error('An unknown provider was accepted');
+
+      const generator = new AIVideoGenerator({ gemini: { apiKey: 'test-key' }, openrouter: { apiKey: 'test-key' } });
+      generator.openai = null;
+      if (generator.buildTTSCandidates('openrouter')[0].id !== 'openrouter') throw new Error('The chosen voice service was not used first');
+      generator.elevenLabsApiKey = null;
+      generator.generateGeminiTTS = async () => { throw new Error('A stand-in voice was used'); };
+      generator.generateOpenRouterTTS = async (_text, out) => out;
+      generator.isUsableAudioFile = async () => true;
+      await generator.generateTTSAudio('Hello', path.join(directory, 'hello.mp3'), { ttsProvider: 'elevenlabs' });
+      if (generator.lastNarrationResult.provider !== 'openrouter') throw new Error('A service without a key did not give way to the chosen one');
+      const tried = [];
+      generator.generateGeminiImage = async () => { tried.push('gemini'); throw new Error('quota exceeded'); };
+      generator.generateOpenRouterImage = async (_prompt, imagePath) => { tried.push('openrouter'); return imagePath; };
+      await generator.generateImage('a fox', path.join(directory, 'fox.png'));
+      if (tried.join() !== 'gemini,openrouter') throw new Error('Pictures did not fall back to OpenRouter');
+      aiSettings.save({ pictures: { provider: 'gemini', fallback: false } });
+      tried.length = 0;
+      await generator.generateImage('a fox', path.join(directory, 'fox.png')).catch(() => {});
+      if (tried.join() !== 'gemini') throw new Error('Another service was used with the fallback off');
+    } finally {
+      // Back to the defaults for the tests that follow.
+      await fs.rm(path.join(directory, 'ai-settings.json'), { force: true });
+      aiSettings.load(directory);
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  }
+
   async testCharacterStory() {
     const fs = require('fs').promises;
     const os = require('os');
@@ -1728,7 +1770,11 @@ class SystemTest {
       }
       await characters.update(nana.id, { role: 'main' });
       if ((await characters.list()).filter(item => item.role === 'main').length !== 1) throw new Error('Two characters are the main one');
+      const pose = await characters.addPose(nana.id, 'Running', artist);
+      const posed = () => fs.access(characters.posePath(nana.id, pose.id)).then(() => true, () => false);
+      if (!(await posed()) || (await characters.list()).find(item => item.id === nana.id).poses.length !== 1) throw new Error('The pose was not saved');
       await characters.remove(nana.id);
+      if (await posed()) throw new Error('A deleted character left its pose behind');
       if ((await characters.list())[0].role !== 'main') throw new Error('No main character after deleting it');
 
       const production = new ProductionManagementAgent(db, {}, { dataRoot: directory });

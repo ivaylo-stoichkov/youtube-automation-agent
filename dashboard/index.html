@@ -37,6 +37,7 @@
     <symbol id="i-engagement" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 01-9.1 8.4 9 9 0 01-3.8-.9L3 20l1-4.9A8.4 8.4 0 1121 11.5z"/><path d="M8 10h8M8 13.5h5"/></symbol>
     <symbol id="i-assets" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.8" cy="8.8" r="1.8"/><path d="m4 18 5.5-5.5 3.5 3.5 3-3 4.5 4.5"/></symbol>
     <symbol id="i-characters" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4"/></symbol>
     <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6.4-6.4"/></symbol>
     <symbol id="i-readiness" viewBox="0 0 24 24"><path d="M12 2.8l7.5 3v6c0 4.8-3.2 8.2-7.5 9.4-4.3-1.2-7.5-4.6-7.5-9.4v-6z"/><path d="M8.8 12.2l2.3 2.3 4.4-4.6"/></symbol>
   </svg>
@@ -67,6 +68,7 @@
         <button class="nav-item" data-view="characters"><svg class="icon" aria-hidden="true"><use href="#i-characters"/></svg><span>Characters</span></button>
         <button class="nav-item" data-view="assets"><svg class="icon" aria-hidden="true"><use href="#i-assets"/></svg><span>Channel assets</span></button>
         <button class="nav-item" data-view="readiness"><svg class="icon" aria-hidden="true"><use href="#i-readiness"/></svg><span>Readiness</span></button>
+        <button class="nav-item" data-view="ai"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>AI settings</span></button>
         <button class="nav-item" data-view="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Channel setup</span></button>
       </nav>
       <div class="sidebar-footer">
@@ -420,6 +422,34 @@
         </article>
       </section>
 
+      <section id="ai-view" class="view">
+        <form id="ai-form" class="panel settings-form ai-settings">
+          <p class="panel-note">These apply to every channel. Keys live in the <code>.env</code> file; this page only chooses which one does each job.</p>
+          <ul id="ai-keys" class="ai-keys"></ul>
+          <h2>Writing and research</h2>
+          <div class="form-grid">
+            <label><span>Service</span><select name="textProvider"><option value="auto">Automatic (as set in .env)</option><option value="anthropic">Claude (Anthropic)</option><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option></select></label>
+            <label><span>Model <small>(optional)</small></span><input name="textModel" maxlength="100" placeholder="Uses the service's default"></label>
+          </div>
+          <p class="panel-note" id="ai-writer"></p>
+          <h2>Voiceover</h2>
+          <div class="form-grid">
+            <label><span>Service</span><select name="voiceProvider"><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option><option value="elevenlabs">ElevenLabs</option><option value="openai">OpenAI</option><option value="auto">Automatic</option></select></label>
+            <label data-openrouter-voice><span>Voice model</span><select name="voiceModel"></select></label>
+            <label data-openrouter-voice><span>Voice</span><input name="voice" maxlength="120" list="ai-voices"><datalist id="ai-voices"></datalist><small>Clear the box to see every voice.</small></label>
+          </div>
+          <div class="form-actions"><button type="button" class="button secondary small" id="ai-sample">Save and hear a sample</button><audio id="ai-audio" controls hidden></audio></div>
+          <p class="panel-note" id="ai-channel-voice"></p>
+          <h2>Pictures</h2>
+          <div class="form-grid">
+            <label><span>Draw with</span><select name="pictureProvider"><option value="auto">Automatic</option><option value="gemini">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option></select></label>
+            <label class="toggle"><input name="pictureFallback" type="checkbox"><span></span> If it fails or runs out of credit, use another service</label>
+          </div>
+          <p class="panel-note">Animated clips are always made with Google.</p>
+          <div class="form-actions"><button type="submit" class="button primary">Save AI settings</button></div>
+        </form>
+      </section>
+
       <section id="settings-view" class="view">
         <form id="profile-form" class="panel settings-form">
           <h2>Channel profile</h2>
@@ -444,7 +474,7 @@
           <h2>Production defaults</h2>
           <div class="form-grid video-provider-settings">
             <label><span>AI text model override <small>(optional)</small></span><input name="aiTextModel" maxlength="120" placeholder="Uses provider default"><small id="text-provider-status">Text provider is resolved from your configured keys.</small></label>
-            <label><span>Narration (TTS) provider</span><select name="ttsProvider"><option value="auto">Automatic · ordered fallback</option><option value="local">Prefer 100% local TTS first</option><option value="elevenlabs">ElevenLabs (Eleven v4)</option><option value="gemini">Google Gemini TTS</option><option value="openai">OpenAI TTS</option><option value="local_tts">Kokoro / Local OpenAI TTS</option><option value="edge_tts">Edge-TTS CLI</option><option value="piper">Piper Local TTS</option></select><small id="tts-provider-status">Falls back automatically across configured real TTS providers.</small></label>
+            <label><span>Narration (TTS) provider</span><select name="ttsProvider"><option value="auto">Use AI settings</option><option value="openrouter">OpenRouter</option><option value="local">Prefer 100% local TTS first</option><option value="elevenlabs">ElevenLabs (Eleven v4)</option><option value="gemini">Google Gemini TTS</option><option value="openai">OpenAI TTS</option><option value="local_tts">Kokoro / Local OpenAI TTS</option><option value="edge_tts">Edge-TTS CLI</option><option value="piper">Piper Local TTS</option></select><small id="tts-provider-status">Falls back automatically across configured real TTS providers.</small></label>
             <label><span>Preferred TTS voice <small>(optional)</small></span><input name="ttsVoice" maxlength="120" placeholder="e.g., Kore, af_heart, en-US-AndrewNeural"></label>
             <label><span>Default video type</span><select name="defaultVideoType"><option value="still">Still pictures (cheapest)</option><option value="opening">Animated first 30 seconds (about $2 extra)</option><option value="animated">Fully animated (about $4 extra per minute)</option></select></label>
             <label><span>Default video length</span><select name="defaultVideoLength"><option value="short">Short · 2–4 min</option><option value="medium">Medium · 8–12 min</option><option value="long">Long · 15–20 min</option></select></label>
@@ -528,6 +558,7 @@
   <script src="/app.js" defer></script>
   <script src="/assets.js" defer></script>
   <script src="/characters.js" defer></script>
+  <script src="/ai-settings.js" defer></script>
   <script src="/enhance.js" defer></script>
 </body>
 </html>

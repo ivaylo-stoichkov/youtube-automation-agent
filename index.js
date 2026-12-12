@@ -37,6 +37,7 @@ const { FeedSimulatorService } = require('./utils/feed-simulator-service');
 const { OpportunityRadarService } = require('./utils/opportunity-radar-service');
 const { LocalizationDubbingService, SUPPORTED_LANGUAGES } = require('./utils/localization-dubbing-service');
 const { DemoSeedService } = require('./utils/demo-seed-service');
+const aiSettings = require('./utils/ai-settings');
 const { AIVideoGenerator } = require('./utils/ai-video-generator');
 const { ChannelAssetsService } = require('./utils/channel-assets-service');
 const { CharactersService } = require('./utils/characters-service');
@@ -185,6 +186,7 @@ class YouTubeAutomationAgent {
 
   async initialize() {
     try {
+      if (!this.demoMode) aiSettings.load(this.dataRoot);
       console.log(chalk.cyan.bold(`\n🎬 YouTube Automation Agent v${version}${this.demoMode ? ' [INTERACTIVE DEMO SANDBOX]' : ''}`));
       console.log(chalk.gray('─'.repeat(50)));
 
@@ -192,6 +194,7 @@ class YouTubeAutomationAgent {
         const seeder = new DemoSeedService({ logger: this.logger });
         const demoDir = await seeder.createIsolatedDemoDir();
         this.demoAssetsDir = path.join(demoDir, 'assets');
+        aiSettings.load(demoDir);
         this.workspaces = new ChannelWorkspaceManager({
           projectRoot: demoDir,
           dataRoot: demoDir,
@@ -809,6 +812,7 @@ class YouTubeAutomationAgent {
 
     this.setupOperatorAPI();
     this.setupChannelAssetsAPI();
+    this.setupAISettingsAPI();
     this.setupCharactersAPI();
   }
 
@@ -835,7 +839,7 @@ class YouTubeAutomationAgent {
     const generator = () => {
       const images = this.agents?.production?.aiVideoGenerator
         || new AIVideoGenerator(this.credentials?.credentials || {}, { db: this.db });
-      if (!images.openai && !images.gemini) throw Object.assign(new Error('Add a Gemini or OpenAI key to draw characters'), { status: 503 });
+      if (!images.openai && !images.gemini && !images.openrouterKey) throw Object.assign(new Error('Add a Gemini or OpenRouter key to draw characters'), { status: 503 });
       return images;
     };
 
@@ -859,11 +863,84 @@ class YouTubeAutomationAgent {
     }));
     this.app.post('/api/characters/:id/draw', protect, paid(async (req, res) =>
       res.json({ success: true, result: await service().redraw(req.params.id, generator()) })));
+    this.app.get('/api/characters/:id/poses/:poseId/image', route(async (req, res) => {
+      const file = path.resolve(service().posePath(req.params.id, req.params.poseId));
+      await fs.access(file).catch(() => { throw Object.assign(new Error('No picture yet'), { status: 404 }); });
+      return res.sendFile(file);
+    }));
+    this.app.post('/api/characters/:id/poses', protect, paid(async (req, res) =>
+      res.status(201).json({ success: true, result: await service().addPose(req.params.id, req.body?.label, generator()) })));
+    this.app.delete('/api/characters/:id/poses/:poseId', protect, route(async (req, res) => {
+      await service().removePose(req.params.id, req.params.poseId);
+      return res.json({ success: true });
+    }));
     this.app.put('/api/characters/:id', protect, route(async (req, res) =>
       res.json({ success: true, result: await service().update(req.params.id, req.body || {}) })));
     this.app.delete('/api/characters/:id', protect, route(async (req, res) => {
       await service().remove(req.params.id);
       return res.json({ success: true });
+    }));
+  }
+
+  setupAISettingsAPI() {
+    const protect = this.requireAPIKey();
+    const route = handler => async (req, res) => {
+      try {
+        return await handler(req, res);
+      } catch (error) {
+        return res.status(error.status || 500).json({ success: false, error: error.message });
+      }
+    };
+    const media = () => this.agents?.production?.aiVideoGenerator
+      || new AIVideoGenerator(this.credentials?.credentials || {}, { db: this.db });
+    const view = async () => {
+      const generator = media();
+      const writer = new AITextService(this.credentials?.credentials || {});
+      return {
+        settings: aiSettings.get(),
+        keys: {
+          anthropic: Boolean(process.env.ANTHROPIC_API_KEY),
+          gemini: Boolean(generator.gemini),
+          openrouter: Boolean(generator.openrouterKey),
+          elevenlabs: Boolean(generator.elevenLabsApiKey),
+          openai: Boolean(generator.openai)
+        },
+        writer: { provider: writer.providerName, model: writer.model },
+        channelVoice: {
+          provider: await this.db.getSetting?.('tts_provider') || 'auto',
+          voice: await this.db.getSetting?.('tts_voice') || ''
+        },
+        speechModels: await aiSettings.speechModels().catch(() => [])
+      };
+    };
+
+    this.app.get('/api/ai-settings', route(async (_req, res) => res.json(await view())));
+    this.app.put('/api/ai-settings', protect, route(async (req, res) => {
+      aiSettings.save(req.body);
+      return res.json({ success: true, result: await view() });
+    }));
+    this.app.post('/api/ai-settings/voice-sample', protect, route(async (_req, res) => {
+      if (this.demoMode) return res.status(403).json({ success: false, error: 'Generation is disabled in interactive demo mode' });
+      const directory = await fs.mkdtemp(path.join(require('os').tmpdir(), 'voice-sample-'));
+      try {
+        const file = path.join(directory, 'sample.mp3');
+        // The sample is of this page's choice, whatever a channel overrides, and
+        // never of a stand-in voice.
+        const { voice } = aiSettings.get();
+        const generator = media();
+        const service = generator.listTTSProviders().find(item => item.id === voice.provider);
+        if (voice.provider !== 'auto' && !service?.available) {
+          return res.status(400).json({ success: false, error: `There is no key for ${service?.label || voice.provider} in .env` });
+        }
+        await generator.generateTTSAudio('What if you woke up tomorrow, and every shop let you pay nothing at all?', file, {
+          allowFallback: false,
+          ttsProvider: voice.provider,
+          ttsVoice: voice.provider === 'openrouter' ? voice.openrouterVoice : null
+        });
+        res.type('audio/mpeg').send(await fs.readFile(file));
+      } finally {
+        await fs.rm(directory, { recursive: true, force: true });
+      }
     }));
   }
 
@@ -880,7 +957,7 @@ class YouTubeAutomationAgent {
     const imageGenerator = () => {
       const generator = this.agents?.production?.aiVideoGenerator
         || new AIVideoGenerator(this.credentials?.credentials || {}, { db: this.db });
-      return generator.openai || generator.gemini ? generator : null;
+      return generator.openai || generator.gemini || generator.openrouterKey ? generator : null;
     };
     const sendError = (res, error) => res.status(error.status || 500).json({ success: false, error: error.message });
     const demoRefusal = res => res.status(403).json({ success: false, error: 'Generation is disabled in interactive demo mode' });
@@ -1815,7 +1892,7 @@ class YouTubeAutomationAgent {
       }
       if (req.body?.tts_provider !== undefined) {
         const ttsProvider = String(req.body.tts_provider || 'auto').trim().toLowerCase();
-        const supportedTts = ['auto', 'local', 'elevenlabs', 'gemini', 'openai', 'local_tts', 'edge_tts', 'piper'];
+        const supportedTts = ['auto', 'local', 'openrouter', 'elevenlabs', 'gemini', 'openai', 'local_tts', 'edge_tts', 'piper'];
         if (!supportedTts.includes(ttsProvider)) return res.status(400).json({ error: 'Unsupported TTS provider' });
         await this.db.setSetting('tts_provider', ttsProvider);
       }

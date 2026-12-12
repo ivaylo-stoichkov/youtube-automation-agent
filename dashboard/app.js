@@ -1062,7 +1062,8 @@ const viewDescriptions = {
   readiness: 'Check providers and publishing requirements before a run.',
   settings: 'Set your brand voice, approval rules and production defaults.',
   assets: 'Make the pictures and text for your YouTube channel page.',
-  characters: 'Create the recurring people drawn into your videos.'
+  characters: 'Create the recurring people drawn into your videos.',
+  ai: 'Choose which service writes, speaks and draws.'
 };
 
 function renderViewContext() {

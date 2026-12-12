@@ -2,7 +2,8 @@
 
 // Characters page: the recurring people drawn into this channel's videos.
 const CHARACTER_ROLES = { main: 'Main character', cast: 'Supporting cast', off: 'Not used in videos' };
-const characterState = { data: null, pictures: [], busy: new Set() };
+const CHARACTER_POSES = ['Walking', 'Running', 'Sitting on a chair', 'Pointing at the viewer', 'Waving', 'Arms crossed, confident', 'Surprised, hands on cheeks', 'Laughing', 'Sad, head down', 'Side view', 'Back view', 'Close-up of the face'];
+const characterState = { data: null, pictures: [], busy: new Set(), posing: new Set() };
 
 // Shrunk in the browser, so a photo straight from a phone still uploads.
 function shrinkPicture(file) {
@@ -30,12 +31,37 @@ function shrinkPicture(file) {
   });
 }
 
+function characterPoses(character, workspace) {
+  if (!character.imageVersion) return '';
+  const drawing = characterState.posing.has(character.id);
+  const poses = (character.poses || []).map(pose => {
+    const source = `/api/characters/${character.id}/poses/${pose.id}/image?workspace=${workspace}`;
+    return `<li data-pose="${pose.id}">
+      <a href="${source}" target="_blank" rel="noopener"><img src="${source}" alt="${escapeHTML(`${character.name}: ${pose.label}`)}"></a>
+      <span>${escapeHTML(pose.label)}</span>
+      <button type="button" class="button ghost small" data-pose-delete>Delete</button>
+    </li>`;
+  }).join('');
+  return `<div class="character-poses">
+    <h3>Poses</h3>
+    <div class="pose-new">
+      <label><span class="field-caption">Position</span><select data-pose-preset>${CHARACTER_POSES.map(pose => `<option>${pose}</option>`).join('')}</select></label>
+      <label><span class="field-caption">Or describe your own</span><input data-pose-custom maxlength="120" placeholder="Holding a gold coin, looking up"></label>
+      <button type="button" class="button secondary small" data-pose-draw${drawing ? ' disabled' : ''}>${drawing ? 'Drawing…' : 'Draw pose'}</button>
+    </div>
+    <p class="panel-note">Each pose is one billed picture. Click a pose to open it full size.</p>
+    <ul class="pose-list">${poses}</ul>
+  </div>`;
+}
+
 function characterCard(character) {
   const busy = characterState.busy.has(character.id);
+  const workspace = encodeURIComponent(characterState.data.workspaceId);
   const picture = character.imageVersion
-    ? `<img src="/api/characters/${character.id}/image?workspace=${encodeURIComponent(characterState.data.workspaceId)}&v=${character.imageVersion}" alt="${escapeHTML(character.name)}">`
+    ? `<img src="/api/characters/${character.id}/image?workspace=${workspace}&v=${character.imageVersion}" alt="${escapeHTML(character.name)}">`
     : empty('No picture yet.');
   return `<li class="character-card" data-character="${character.id}">
+    <div class="character-main">
     ${picture}
     <label><span class="field-caption">Name</span><input data-field="name" maxlength="30" value="${escapeHTML(character.name)}"></label>
     <label><span class="field-caption">Looks like</span><textarea data-field="description" rows="4" maxlength="600">${escapeHTML(character.description)}</textarea></label>
@@ -45,6 +71,8 @@ function characterCard(character) {
       <button type="button" class="button secondary small" data-character-draw${busy ? ' disabled' : ''}>${busy ? 'Drawing…' : 'Draw again'}</button>
       <button type="button" class="button danger small" data-character-delete>Delete</button>
     </div>
+    </div>
+    ${characterPoses(character, workspace)}
   </li>`;
 }
 
@@ -129,6 +157,21 @@ async function redrawCharacter(id) {
   }
 }
 
+async function drawPose(card) {
+  const id = card.dataset.character;
+  const label = card.querySelector('[data-pose-custom]').value.trim() || card.querySelector('[data-pose-preset]').value;
+  characterState.posing.add(id);
+  renderCharacters();
+  try {
+    await api(`/api/characters/${id}/poses`, { method: 'POST', body: JSON.stringify({ label }) });
+  } catch (error) {
+    showToast(error.message, 'error');
+  } finally {
+    characterState.posing.delete(id);
+    await loadCharacters();
+  }
+}
+
 $('#characters-view').addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
@@ -141,6 +184,15 @@ $('#characters-view').addEventListener('click', async event => {
     renderCharacterPictures();
   }
   if ('characterDraw' in button.dataset) await redrawCharacter(id);
+  if ('poseDraw' in button.dataset) await drawPose(button.closest('[data-character]'));
+  if ('poseDelete' in button.dataset && confirm('Delete this pose?')) {
+    try {
+      await api(`/api/characters/${id}/poses/${button.closest('[data-pose]').dataset.pose}`, { method: 'DELETE' });
+    } catch (error) {
+      showToast(error.message, 'error');
+    }
+    await loadCharacters();
+  }
   if ('characterDelete' in button.dataset && confirm('Delete this character and its picture?')) {
     try {
       await api(`/api/characters/${id}`, { method: 'DELETE' });

@@ -6,6 +6,7 @@ const { execFile } = require('child_process');
 const { promisify } = require('util');
 const axios = require('axios');
 const sharp = require('sharp');
+const aiSettings = require('./ai-settings');
 const { Logger } = require('./logger');
 const { runFFmpeg, getMediaDuration, checkFFmpeg, ffmpegInstallHint } = require('./ffmpeg');
 const { MediaGenerationService } = require('./media-generation-service');
@@ -71,6 +72,23 @@ function describeImageProviderError(provider, model, error) {
   return fix ? `${summary} Fix: ${fix} Details: ${shortDetail}` : `${summary} ${shortDetail}`;
 }
 
+const OPENROUTER_API = 'https://openrouter.ai/api/v1';
+
+// The reason is in the response body, which arrives as bytes for audio requests.
+function openRouterError(error) {
+  let body = error.response?.data;
+  if (Buffer.isBuffer(body) || body instanceof ArrayBuffer) {
+    try {
+      body = JSON.parse(Buffer.from(body).toString('utf8'));
+    } catch {
+      body = null;
+    }
+  }
+  const failure = new Error(body?.error?.message || error.message);
+  failure.status = error.response?.status;
+  return failure;
+}
+
 class AIVideoGenerator {
   constructor(credentials, options = {}) {
     this.logger = new Logger('AIVideoGenerator');
@@ -110,6 +128,9 @@ class AIVideoGenerator {
       }
     }
     
+    // OpenRouter: speech, and pictures when Google is unavailable
+    this.openrouterKey = resolvedCredentials.openrouter?.apiKey || process.env.OPENROUTER_API_KEY || null;
+
     // ElevenLabs configuration
     this.elevenLabsApiKey = resolvedCredentials.elevenLabs?.apiKey || process.env.ELEVENLABS_API_KEY;
     this.elevenLabsVoiceId = resolvedCredentials.elevenLabs?.voiceId || process.env.ELEVENLABS_VOICE_ID;
@@ -151,6 +172,7 @@ class AIVideoGenerator {
     const openaiModel = process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts';
     const geminiModel = process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
     return [
+      { id: 'openrouter', label: 'OpenRouter', model: aiSettings.get().voice.openrouterModel, available: Boolean(this.openrouterKey) },
       { id: 'elevenlabs', label: 'ElevenLabs', model: this.elevenLabsModel, available: Boolean(this.elevenLabsApiKey && this.elevenLabsVoiceId) },
       { id: 'gemini', label: 'Google Gemini TTS', model: geminiModel, available: Boolean(this.gemini) },
       { id: 'openai', label: 'OpenAI TTS (retires legacy HTTP Jan 2027)', model: openaiModel, available: Boolean(this.openai) },
@@ -186,6 +208,14 @@ class AIVideoGenerator {
         model: openaiModel,
         localFree: false,
         run: (spoken, out) => this.generateOpenAITTS(spoken, out, voiceOverride)
+      });
+    }
+    if (this.openrouterKey) {
+      pool.push({
+        id: 'openrouter',
+        model: aiSettings.get().voice.openrouterModel,
+        localFree: false,
+        run: (spoken, out) => this.generateOpenRouterTTS(spoken, out, voiceOverride)
       });
     }
     if (this.localTtsUrl) {
@@ -241,7 +271,11 @@ class AIVideoGenerator {
     const settings = await this.getStudioMediaSettings();
     const lexicon = options.pronunciationLexicon !== undefined ? options.pronunciationLexicon : settings.pronunciationLexicon;
     const spokenText = applyPronunciationLexicon(text, lexicon);
-    const preferred = options.ttsProvider || settings.ttsProvider || 'auto';
+    let preferred = options.ttsProvider || settings.ttsProvider || 'auto';
+    // "auto" on a channel means: follow the AI settings page. So does a channel
+    // that names a service with no key, instead of taking whichever comes first.
+    const usable = id => id === 'local' || this.buildTTSCandidates().some(item => item.id === id);
+    if (preferred === 'auto' || !usable(preferred)) preferred = aiSettings.get().voice.provider;
     const voiceOverride = options.ttsVoice || settings.ttsVoice || null;
     const candidates = this.buildTTSCandidates(preferred, voiceOverride);
 
@@ -316,6 +350,34 @@ class AIVideoGenerator {
     finalError.providerFailures = providerFailures;
     this.logger.error('TTS generation failed across all configured providers:', finalError);
     throw finalError;
+  }
+
+  async generateOpenRouterTTS(text, outputPath, voiceOverride = null) {
+    const { openrouterModel: model, openrouterVoice } = aiSettings.get().voice;
+    const known = (await aiSettings.speechModels().catch(() => [])).find(item => item.id === model);
+    // A channel's voice may belong to another provider, so it must be one this model has.
+    const voice = voiceOverride && known?.voices.includes(voiceOverride) ? voiceOverride : openrouterVoice;
+    const format = ['mp3', 'wav', 'pcm'].find(item => known?.formats.includes(item)) || 'mp3';
+    const response = await axios.post(`${OPENROUTER_API}/audio/speech`,
+      { model, input: text, voice, response_format: format },
+      { headers: { Authorization: `Bearer ${this.openrouterKey}` }, responseType: 'arraybuffer', timeout: 300000 }
+    ).catch(error => { throw openRouterError(error); });
+    const audio = Buffer.from(response.data);
+    if (!audio.length) throw new Error('OpenRouter returned empty audio');
+
+    await fs.mkdir(path.dirname(outputPath), { recursive: true });
+    const rawPath = `${outputPath}.${format}`;
+    await fs.writeFile(rawPath, audio);
+    // Raw PCM has no header, so FFmpeg is told what it is.
+    const input = format === 'pcm' ? ['-f', 's16le', '-ar', '24000', '-ac', '1', '-i', rawPath] : ['-i', rawPath];
+    await runFFmpeg(['-y', ...input, outputPath]);
+    await fs.unlink(rawPath).catch(() => {});
+    this.logger.info(`OpenRouter TTS generation complete (${model}, ${voice})`);
+    return outputPath;
+  }
+
+  hasImageProvider() {
+    return Boolean(this.openai || this.gemini || this.openrouterKey);
   }
 
   async generateLocalOpenAITTS(text, outputPath, voiceOverride = null) {
@@ -474,7 +536,7 @@ class AIVideoGenerator {
 
     try {
       const studioSettings = await this.getStudioMediaSettings();
-      if (!this.openai && !this.gemini) {
+      if (!this.hasImageProvider()) {
         if (this.stockBRoll?.isAvailable() && studioSettings.stockBrollEnabled) {
           const stockPhotos = await this.stockBRoll.fetchForScenes([prompt], {
             mediaType: 'photo',
@@ -516,8 +578,16 @@ class AIVideoGenerator {
     if (this.gemini) {
       providers.push({ name: 'Gemini', model: this.geminiImageModel(), run: () => this.generateGeminiImage(prompt, imagePath, options) });
     }
-    // Only Gemini is given the character picture, so it goes first when there is one.
-    if (options.referenceImage || options.referenceImages?.length) providers.sort((a, b) => (b.name === 'Gemini') - (a.name === 'Gemini'));
+    const choice = aiSettings.get().pictures;
+    if (this.openrouterKey) {
+      providers.push({ name: 'OpenRouter', model: choice.openrouterModel, run: () => this.generateOpenRouterImage(prompt, imagePath, options) });
+    }
+    const chosen = { gemini: 'Gemini', openrouter: 'OpenRouter', openai: 'OpenAI' }[choice.provider];
+    const rank = provider => (provider.name === chosen ? 0 : ['OpenAI', 'Gemini', 'OpenRouter'].indexOf(provider.name) + 1);
+    // OpenAI is not given the character picture, so it goes last when there is one.
+    const hasReference = Boolean(options.referenceImage || options.referenceImages?.length);
+    providers.sort((a, b) => (hasReference ? (a.name === 'OpenAI') - (b.name === 'OpenAI') : 0) || rank(a) - rank(b));
+    if (!choice.fallback) providers.splice(1);
     if (!providers.length) {
       throw new Error('No image generation provider configured');
     }
@@ -598,10 +668,32 @@ class AIVideoGenerator {
       throw new Error('Gemini image generation returned no image data');
     }
 
-    const imageBuffer = Buffer.from(imagePart.inlineData.data, 'base64');
+    return this.saveImage(Buffer.from(imagePart.inlineData.data, 'base64'), imagePath, 'Gemini');
+  }
+
+  async generateOpenRouterImage(prompt, imagePath, options = {}) {
+    const references = options.referenceImages || (options.referenceImage ? [options.referenceImage] : []);
+    const response = await axios.post(`${OPENROUTER_API}/images`, {
+      model: aiSettings.get().pictures.openrouterModel,
+      prompt,
+      aspect_ratio: options.aspectRatio || '16:9',
+      resolution: options.imageSize || '1K',
+      ...(references.length
+        ? { input_references: references.map(image => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${image.toString('base64')}` } })) }
+        : {})
+    }, { headers: { Authorization: `Bearer ${this.openrouterKey}` }, timeout: 300000 })
+      .catch(error => { throw openRouterError(error); });
+    const result = response.data?.data?.[0];
+    if (result?.b64_json) return this.saveImage(Buffer.from(result.b64_json, 'base64'), imagePath, 'OpenRouter');
+    if (!result?.url) throw new Error('OpenRouter image generation returned no image data');
+    const download = await axios.get(result.url, { responseType: 'arraybuffer', timeout: 120000 });
+    return this.saveImage(Buffer.from(download.data), imagePath, 'OpenRouter');
+  }
+
+  async saveImage(imageBuffer, imagePath, provider) {
     const metadata = await sharp(imageBuffer, { failOn: 'error' }).metadata();
     if (!metadata.width || !metadata.height) {
-      throw new Error('Gemini image generation returned an invalid image asset');
+      throw new Error(`${provider} image generation returned an invalid image asset`);
     }
 
     const extension = path.extname(imagePath).toLowerCase();
@@ -1455,7 +1547,7 @@ class AIVideoGenerator {
     this.logger.info('Generating custom thumbnail...');
 
     try {
-      if (!this.openai && !this.gemini) {
+      if (!this.hasImageProvider()) {
         return await this.simulateThumbnailGeneration(script, style);
       }
 
