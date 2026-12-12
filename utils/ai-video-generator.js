@@ -7,6 +7,7 @@ const { promisify } = require('util');
 const axios = require('axios');
 const sharp = require('sharp');
 const aiSettings = require('./ai-settings');
+const spend = require('./spend');
 const { Logger } = require('./logger');
 const { runFFmpeg, getMediaDuration, checkFFmpeg, ffmpegInstallHint } = require('./ffmpeg');
 const { MediaGenerationService } = require('./media-generation-service');
@@ -362,6 +363,7 @@ class AIVideoGenerator {
       { model, input: text, voice, response_format: format },
       { headers: { Authorization: `Bearer ${this.openrouterKey}` }, responseType: 'arraybuffer', timeout: 300000 }
     ).catch(error => { throw openRouterError(error); });
+    this.recordOpenRouterSpeech(response.headers?.['x-generation-id'], model, text.length, spend.tag());
     const audio = Buffer.from(response.data);
     if (!audio.length) throw new Error('OpenRouter returned empty audio');
 
@@ -374,6 +376,21 @@ class AIVideoGenerator {
     await fs.unlink(rawPath).catch(() => {});
     this.logger.info(`OpenRouter TTS generation complete (${model}, ${voice})`);
     return outputPath;
+  }
+
+  async recordOpenRouterSpeech(generationId, model, characters, from) {
+    const at = new Date().toISOString();
+    let cost = null;
+    for (let attempt = 0; generationId && attempt < 5 && cost === null; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 2000 * 2 ** attempt));
+      const details = await axios.get(`${OPENROUTER_API}/generation`, {
+        params: { id: generationId },
+        headers: { Authorization: `Bearer ${this.openrouterKey}` },
+        timeout: 15000
+      }).catch(() => null);
+      cost = details?.data?.data?.total_cost ?? null;
+    }
+    spend.record({ service: 'openrouter', model, job: 'voice', cost, basis: 'billed', units: { characters }, at }, from);
   }
 
   hasImageProvider() {
@@ -468,6 +485,7 @@ class AIVideoGenerator {
       },
       responseType: 'stream'
     });
+    spend.record({ service: 'elevenlabs', model: this.elevenLabsModel, job: 'voice', units: { characters: text.length } });
 
     const writer = require('fs').createWriteStream(outputPath);
     response.data.pipe(writer);
@@ -490,6 +508,7 @@ class AIVideoGenerator {
       input: text,
       speed: 1.0
     });
+    spend.record({ service: 'openai', model, job: 'voice', units: { characters: text.length } });
 
     const buffer = Buffer.from(await response.arrayBuffer());
     await fs.mkdir(path.dirname(outputPath), { recursive: true });
@@ -516,6 +535,16 @@ class AIVideoGenerator {
       }
     });
 
+    const usage = response.usageMetadata;
+    if (usage) {
+      spend.record({
+        service: 'google',
+        model,
+        job: 'voice',
+        cost: spend.tokenCost(model, { input: usage.promptTokenCount, output: usage.candidatesTokenCount }),
+        units: { characters: text.length }
+      });
+    }
     const audioData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!audioData) {
       throw new Error('Gemini TTS returned no audio data');
@@ -628,6 +657,7 @@ class AIVideoGenerator {
       size: options.aspectRatio === '1:1' ? '1024x1024' : '1536x1024',
       quality: "high",
     });
+    spend.record({ service: 'openai', model: this.openaiImageModel(), job: 'pictures', units: { pictures: 1 } });
 
     if (response.data[0].b64_json) {
       const buffer = Buffer.from(response.data[0].b64_json, 'base64');
@@ -658,6 +688,9 @@ class AIVideoGenerator {
       }
     });
 
+    // Billed whether or not a usable picture came back.
+    spend.record({ service: 'google', model, job: 'pictures', cost: spend.geminiImageCost(response.usageMetadata), units: { pictures: 1 } });
+
     const parts = response.candidates?.[0]?.content?.parts || [];
     const imageParts = parts.filter(part =>
       part.inlineData?.data && (!part.inlineData.mimeType || part.inlineData.mimeType.startsWith('image/'))
@@ -683,6 +716,14 @@ class AIVideoGenerator {
         : {})
     }, { headers: { Authorization: `Bearer ${this.openrouterKey}` }, timeout: 300000 })
       .catch(error => { throw openRouterError(error); });
+    spend.record({
+      service: 'openrouter',
+      model: aiSettings.get().pictures.openrouterModel,
+      job: 'pictures',
+      cost: response.data?.usage?.cost ?? null,
+      basis: 'billed',
+      units: { pictures: 1 }
+    });
     const result = response.data?.data?.[0];
     if (result?.b64_json) return this.saveImage(Buffer.from(result.b64_json, 'base64'), imagePath, 'OpenRouter');
     if (!result?.url) throw new Error('OpenRouter image generation returned no image data');
@@ -1535,6 +1576,13 @@ class AIVideoGenerator {
         { type: 'text', text: prompt }
       ],
       response_format: { type: 'video', aspect_ratio: '16:9', duration: `${seconds}s` }
+    });
+    spend.record({
+      service: 'google',
+      model: this.geminiVideoModel(),
+      job: 'animation',
+      cost: spend.geminiVideoCost(seconds),
+      units: { seconds }
     });
     const video = interaction.output_video;
     if (video?.data) await fs.writeFile(outputPath, Buffer.from(video.data, 'base64'));

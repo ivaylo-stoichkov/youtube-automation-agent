@@ -38,6 +38,7 @@ const { OpportunityRadarService } = require('./utils/opportunity-radar-service')
 const { LocalizationDubbingService, SUPPORTED_LANGUAGES } = require('./utils/localization-dubbing-service');
 const { DemoSeedService } = require('./utils/demo-seed-service');
 const aiSettings = require('./utils/ai-settings');
+const spend = require('./utils/spend');
 const { AIVideoGenerator } = require('./utils/ai-video-generator');
 const { ChannelAssetsService } = require('./utils/channel-assets-service');
 const { CharactersService } = require('./utils/characters-service');
@@ -186,7 +187,11 @@ class YouTubeAutomationAgent {
 
   async initialize() {
     try {
-      if (!this.demoMode) aiSettings.load(this.dataRoot);
+      if (!this.demoMode) {
+        aiSettings.load(this.dataRoot);
+        spend.load(this.dataRoot);
+      }
+      spend.setChannel(() => this.currentWorkspaceId());
       console.log(chalk.cyan.bold(`\n🎬 YouTube Automation Agent v${version}${this.demoMode ? ' [INTERACTIVE DEMO SANDBOX]' : ''}`));
       console.log(chalk.gray('─'.repeat(50)));
 
@@ -195,6 +200,7 @@ class YouTubeAutomationAgent {
         const demoDir = await seeder.createIsolatedDemoDir();
         this.demoAssetsDir = path.join(demoDir, 'assets');
         aiSettings.load(demoDir);
+        spend.load(demoDir);
         this.workspaces = new ChannelWorkspaceManager({
           projectRoot: demoDir,
           dataRoot: demoDir,
@@ -813,6 +819,7 @@ class YouTubeAutomationAgent {
     this.setupOperatorAPI();
     this.setupChannelAssetsAPI();
     this.setupAISettingsAPI();
+    this.setupSpendingAPI();
     this.setupCharactersAPI();
   }
 
@@ -942,6 +949,26 @@ class YouTubeAutomationAgent {
         await fs.rm(directory, { recursive: true, force: true });
       }
     }));
+  }
+
+  setupSpendingAPI() {
+    this.app.get('/api/spending', this.requireAPIKey(), async (_req, res) => {
+      try {
+        const channels = {};
+        for (const { id, name } of this.workspaces ? this.workspaces.listWorkspaces({ includeArchived: true }) : []) channels[id] = name || id;
+        const key = this.demoMode ? null : process.env.OPENROUTER_API_KEY;
+        // OpenRouter's own total also covers anything spent outside this app.
+        const openrouter = key
+          ? await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: `Bearer ${key}` }, signal: globalThis.AbortSignal.timeout(10000) })
+            .then(response => (response.ok ? response.json() : null))
+            .then(body => body && { today: body.data.usage_daily, week: body.data.usage_weekly, month: body.data.usage_monthly, total: body.data.usage })
+            .catch(() => null)
+          : null;
+        return res.json({ ...spend.read(), channels, openrouter });
+      } catch (error) {
+        return res.status(500).json({ success: false, error: error.message });
+      }
+    });
   }
 
   setupChannelAssetsAPI() {
@@ -2297,7 +2324,12 @@ class YouTubeAutomationAgent {
     return this.startGenerationJob(input);
   }
 
+  // What a job spends is filed under its video.
   async runGenerationJob(jobId, input) {
+    return spend.during(jobId, () => this.executeGenerationJob(jobId, input));
+  }
+
+  async executeGenerationJob(jobId, input) {
     try {
       await this.db.updateGenerationJob(jobId, { status: 'running', progress: 2, error: null, completedAt: null });
       this.emitEvent('job_updated', { jobId, status: 'running', stage: 'starting', progress: 2 });

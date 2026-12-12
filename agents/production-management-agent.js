@@ -5,6 +5,7 @@ const { AIVideoGenerator } = require('../utils/ai-video-generator');
 const { SceneRepairService } = require('../utils/scene-repair-service');
 const { AITextService } = require('../utils/ai-text-service');
 const story = require('../utils/character-story');
+const spend = require('../utils/spend');
 
 class ProductionManagementAgent {
   constructor(db, credentials, options = {}) {
@@ -53,6 +54,8 @@ class ProductionManagementAgent {
       
       const { strategy, script, thumbnail, seo, jobId = null, captionStyle = null, motionEffect = null } = contentData;
       
+      spend.name(script.title);
+
       // Create production entry
       const productionId = this.generateProductionId();
       

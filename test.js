@@ -43,6 +43,7 @@ class SystemTest {
       { name: 'Channel Assets', test: () => this.testChannelAssets() },
       { name: 'Character Story Video', test: () => this.testCharacterStory() },
       { name: 'AI Settings', test: () => this.testAISettings() },
+      { name: 'Spending Ledger', test: () => this.testSpendingLedger() },
       { name: 'DarkzSEO Discoverability Preflight', test: () => this.testDiscoverabilityPreflight() },
       { name: 'Open Issue Regressions', test: () => this.testOpenIssueRegressions() },
       { name: 'Reported Issue Fixes (#63, #65, #66)', test: () => this.testReportedIssueFixes() },
@@ -1679,6 +1680,30 @@ class SystemTest {
         throw new Error('The description limit was not applied on its own');
       }
     } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  }
+
+  async testSpendingLedger() {
+    const spend = require('./utils/spend');
+    const fs = require('fs').promises;
+    const directory = await fs.mkdtemp(path.join(require('os').tmpdir(), 'spend-'));
+    try {
+      spend.load(directory);
+      await spend.during('job-1', async () => {
+        spend.name('A video');
+        spend.record({ service: 'anthropic', model: 'claude-sonnet-5-5', job: 'writing', cost: spend.tokenCost('claude-sonnet-5-5', { input: 1e6, output: 1e6 }) });
+      });
+      spend.record({ service: 'openai', model: 'mystery', job: 'voice', cost: spend.tokenCost('mystery', { input: 10 }) });
+      const { entries, videos } = spend.read();
+      if (entries.length !== 2 || entries[0].cost !== 12 || entries[0].jobId !== 'job-1' || videos['job-1'] !== 'A video') {
+        throw new Error('A call was not written with its price and video');
+      }
+      if (entries[1].cost !== null || entries[1].basis !== 'unpriced') throw new Error('An unknown price was invented');
+      if (Math.abs(spend.geminiImageCost(undefined) - 0.067) > 1e-9) throw new Error('A picture has no estimated price');
+    } finally {
+      // Somewhere harmless for anything the later tests record.
+      spend.load(require('os').tmpdir());
       await fs.rm(directory, { recursive: true, force: true });
     }
   }

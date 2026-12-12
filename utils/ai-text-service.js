@@ -1,6 +1,7 @@
 const OpenAI = require('openai');
 const { Logger } = require('./logger');
 const aiSettings = require('./ai-settings');
+const spend = require('./spend');
 
 const GEMINI_MODELS = [
   'gemini-4-hydrogen',
@@ -246,6 +247,15 @@ class AITextService {
     }
 
     const response = await this.anthropic.beta.messages.stream(request).finalMessage();
+    const usage = response.usage;
+    if (usage) {
+      // A declined request may be answered, and billed, by the fallback model.
+      this._recordUsage('anthropic', response.model || model, {
+        input: (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) * 1.25,
+        cached: usage.cache_read_input_tokens || 0,
+        output: usage.output_tokens || 0
+      });
+    }
     if (response.stop_reason === 'refusal') {
       throw new Error('Anthropic declined this request. Rephrase the topic and try again.');
     }
@@ -265,6 +275,27 @@ class AITextService {
     return this.model;
   }
 
+  _recordUsage(service, model, tokens, cost = null) {
+    const billed = Number.isFinite(cost);
+    spend.record({
+      service,
+      model,
+      job: 'writing',
+      cost: billed ? cost : spend.tokenCost(model, tokens),
+      basis: billed ? 'billed' : 'estimate',
+      units: { input: (tokens.input || 0) + (tokens.cached || 0), output: tokens.output || 0 }
+    });
+  }
+
+  _recordGemini(model, response) {
+    const usage = response?.usageMetadata;
+    if (!usage) return;
+    this._recordUsage('google', model, {
+      input: usage.promptTokenCount || 0,
+      output: (usage.candidatesTokenCount || 0) + (usage.thoughtsTokenCount || 0)
+    });
+  }
+
   async generateText(prompt, options = {}) {
     this._followSettings();
     const model = options.model || this.model;
@@ -279,6 +310,7 @@ class AITextService {
         contents: prompt,
         config,
       });
+      this._recordGemini(model, response);
       let text = response && response.text;
 
       // Thinking models (gemini-3.x flash/pro) count thoughts against
@@ -291,6 +323,7 @@ class AITextService {
           contents: prompt,
           config: { ...config, maxOutputTokens: retryTokens },
         });
+        this._recordGemini(model, response);
         text = response && response.text;
       }
 
@@ -324,6 +357,11 @@ class AITextService {
       const request = { ...params, ...tokenParams[index] };
       try {
         const response = await this.client.chat.completions.create(request);
+        const usage = response?.usage;
+        if (usage) {
+          this._recordUsage(String(this.providerName || 'other').toLowerCase().split(' ')[0], response.model || model,
+            { input: usage.prompt_tokens, output: usage.completion_tokens }, usage.cost);
+        }
         return this._extractContent(response);
       } catch (error) {
         lastError = error;

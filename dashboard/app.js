@@ -1063,7 +1063,8 @@ const viewDescriptions = {
   settings: 'Set your brand voice, approval rules and production defaults.',
   assets: 'Make the pictures and text for your YouTube channel page.',
   characters: 'Create the recurring people drawn into your videos.',
-  ai: 'Choose which service writes, speaks and draws.'
+  ai: 'Choose which service writes, speaks and draws.',
+  spending: 'See what each service, job and video has cost.'
 };
 
 function renderViewContext() {

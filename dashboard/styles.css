@@ -978,3 +978,28 @@ kbd { font-family: var(--font-sans); border: 1px solid var(--line-strong); paddi
 .ai-keys { display: flex; flex-wrap: wrap; gap: 8px 18px; list-style: none; margin: 0; padding: 0; font-size: 12px; }
 .ai-keys .missing { color: var(--muted); }
 #ai-audio { height: 36px; }
+#spending-view.active { display: grid; gap: 18px; }
+#spending-view .panel { margin: 0; position: relative; }
+.spend-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.spend-filters label { display: grid; gap: 4px; min-width: 180px; }
+.spend-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; list-style: none; margin: 0; padding: 0; }
+.spend-tiles li { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 18px; display: grid; gap: 4px; }
+.spend-tiles strong { font-size: 28px; letter-spacing: -.02em; }
+.spend-tiles span, .spend-tiles small { font-size: 12px; color: var(--muted); }
+.spend-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; margin: 0 0 10px; padding: 0; font-size: 12px; }
+.spend-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.spend-chart svg { display: block; width: 100%; height: auto; }
+.spend-chart text { fill: var(--muted); font-size: 11px; }
+.spend-chart .grid { stroke: var(--line); stroke-width: 1; }
+.spend-chart .hit { fill: transparent; }
+.spend-chart .hit:hover, .spend-chart .hit:focus { fill: rgba(255, 255, 255, .06); outline: none; }
+.spend-tooltip { position: absolute; z-index: 5; pointer-events: none; background: var(--surface-3); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 8px 10px; font-size: 12px; white-space: nowrap; box-shadow: var(--shadow-pop); }
+.spend-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+.spend-bar { display: grid; grid-template-columns: 120px minmax(0, 1fr) 70px; align-items: center; gap: 10px; font-size: 12px; padding: 5px 0; }
+.spend-bar i { display: block; height: 10px; border-radius: 0 4px 4px 0; min-width: 2px; }
+.spend-bar b { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.spend-table { overflow-x: auto; }
+.spend-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.spend-table th, .spend-table td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); }
+.spend-table th { color: var(--muted); font-weight: 600; }
+.spend-table .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

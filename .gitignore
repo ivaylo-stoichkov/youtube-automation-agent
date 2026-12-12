@@ -99,3 +99,4 @@ data/workspaces/
 # Claude worktrees
 .claude/worktrees/
 data/ai-settings.json
+data/spend.jsonl
