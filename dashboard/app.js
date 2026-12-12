@@ -63,6 +63,53 @@ async function api(url, options = {}, retry = true) {
   return data;
 }
 
+// In-app replacements for the browser's confirm() and prompt() boxes.
+function askDialog(message, { prompt = false, value = '', okLabel = 'OK', danger = false } = {}) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dialog ask-dialog';
+    dlg.setAttribute('aria-label', 'Please confirm');
+    const body = document.createElement('div');
+    body.className = 'ask-body';
+    String(message).split('\n').filter((l) => l.trim()).forEach((line) => {
+      const p = document.createElement('p');
+      p.textContent = line;
+      body.append(p);
+    });
+    let input = null;
+    if (prompt) {
+      input = document.createElement('input');
+      input.type = 'text';
+      input.value = value;
+      input.className = 'ask-input';
+      body.append(input);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'ask-actions';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'button';
+    cancel.textContent = 'Cancel';
+    const ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'button primary' + (danger ? ' danger' : '');
+    ok.textContent = okLabel;
+    actions.append(cancel, ok);
+    dlg.append(body, actions);
+    document.body.append(dlg);
+    let result = prompt ? null : false;
+    const finish = (r) => { result = r; dlg.close(); };
+    ok.addEventListener('click', () => finish(prompt ? input.value : true));
+    cancel.addEventListener('click', () => finish(prompt ? null : false));
+    dlg.addEventListener('cancel', () => { result = prompt ? null : false; });
+    dlg.addEventListener('close', () => { dlg.remove(); resolve(result); });
+    dlg.showModal();
+    (input || ok).focus();
+  });
+}
+const askConfirm = (message, options) => askDialog(message, options);
+const askPrompt = (message, value = '') => askDialog(message, { prompt: true, value });
+
 function showToast(message, type = 'success') {
   const toast = $('#toast');
   ($('dialog[open]') || document.body).append(toast);
@@ -493,7 +540,10 @@ function renderIdeas(ideas) {
   container.innerHTML = ideas.map(idea => `
     <article class="idea-card">
       <div class="idea-meta"><strong>${escapeHTML(idea.topic)}</strong><div class="meta-line">${escapeHTML(idea.angle || idea.rationale || 'No angle added')} · ${statusChip(idea.status)}</div></div>
-      ${idea.status === 'backlog' ? `<button class="button secondary small" data-generate-idea="${escapeHTML(idea.id)}" ${ui.state.system.demoMode || ui.state.system.setupRequired ? 'disabled' : ''}>Generate</button>` : ''}
+      <div class="idea-actions">
+        ${idea.status === 'backlog' ? `<button class="button secondary small" data-generate-idea="${escapeHTML(idea.id)}" ${ui.state.system.demoMode || ui.state.system.setupRequired ? 'disabled' : ''}>Generate</button>` : ''}
+        <button class="button ghost small" data-delete-idea="${escapeHTML(idea.id)}" ${ui.state.system.demoMode ? 'disabled' : ''} aria-label="Delete idea">Delete</button>
+      </div>
     </article>`).join('');
 }
 
@@ -1013,6 +1063,7 @@ function populateSettings(profile = {}, settings = {}, providers = [], system = 
     defaultVideoLength: settings.default_video_length || 'medium',
     defaultVideoType: settings.default_video_type || 'still',
     defaultCaptionStyle: settings.default_caption_style || 'clean-bottom',
+    burnMainCaptions: settings.burn_main_captions || 'on',
     videoMotionEffect: settings.video_motion_effect || 'kenburns',
     videoProvider: settings.video_provider || 'slideshow',
     videoGenerationMode: settings.video_generation_mode || 'hybrid',
@@ -1199,7 +1250,7 @@ function renderPortfolio(portfolio = {}, currentId = 'default', system = {}) {
 
 async function switchWorkspace(nextId) {
   if (!nextId || nextId === ui.workspaceId) return;
-  if ($('form[data-dirty]') && !confirm('Switch channels and discard unsaved changes?')) {
+  if ($('form[data-dirty]') && !await askConfirm('Switch channels and discard unsaved changes?')) {
     $('#workspace-switcher').value = ui.workspaceId;
     return;
   }
@@ -1238,10 +1289,10 @@ function hasUnsavedEdits(dialog) {
 // Selecting text and releasing outside the dialog must not close it.
 let pressedOutside = false;
 document.addEventListener('pointerdown', event => { pressedOutside = outsideDialog(event); });
-document.addEventListener('click', event => {
+document.addEventListener('click', async event => {
   if (!pressedOutside || !outsideDialog(event)) return;
   const dialog = event.target;
-  if (dialog.id === 'content-dialog' && hasUnsavedEdits(dialog) && !confirm('Close and discard unsaved changes?')) return;
+  if (dialog.id === 'content-dialog' && hasUnsavedEdits(dialog) && !await askConfirm('Close and discard unsaved changes?')) return;
   dialog.close();
 });
 
@@ -1688,6 +1739,7 @@ function renderThumbnailPanel(item) {
         <div class="form-actions">
           ${option.path === current ? '<strong>In use</strong>' : `<button type="button" class="button primary small" data-use-thumbnail="${id}" data-index="${index}" data-on-youtube="${onYouTube}">Use this</button>`}
           <a class="button ghost small" href="${url}" download="thumbnail-${index + 1}.jpg">Download</a>
+          ${option.path === current ? '' : `<button type="button" class="button danger small" data-delete-thumbnail="${id}" data-index="${index}" ${demo ? 'disabled' : ''}>Delete</button>`}
         </div>
       </figure>`;
     }).join('')}</div>` : ''}
@@ -1763,8 +1815,8 @@ async function refreshContentDialog(productionId, message) {
 }
 
 async function uploadSceneAsset(productionId, sceneId, file) {
-  if (!confirm('Confirm you own or have permission to use this replacement asset.')) return;
-  const synthetic = confirm('Does this replacement contain realistic altered or synthetic media that should be disclosed to YouTube?');
+  if (!await askConfirm('Confirm you own or have permission to use this replacement asset.')) return;
+  const synthetic = await askConfirm('Does this replacement contain realistic altered or synthetic media that should be disclosed to YouTube?');
   $('#loading').classList.add('active');
   try {
     await api(`/api/content/${encodeURIComponent(productionId)}/scenes/${encodeURIComponent(sceneId)}/asset`, {
@@ -1885,8 +1937,16 @@ document.addEventListener('click', async event => {
   if (open) return openContent(open.dataset.openContent);
 
   const cancel = event.target.closest('[data-cancel-job]');
-  if (cancel && confirm('Cancel this generation job after its current stage?')) {
+  if (cancel && await askConfirm('Cancel this generation job after its current stage?')) {
     await mutate(`/api/jobs/${encodeURIComponent(cancel.dataset.cancelJob)}/cancel`, 'POST', {}, 'Cancellation requested.').catch(() => {});
+  }
+
+  const deleteIdea = event.target.closest('[data-delete-idea]');
+  if (deleteIdea) {
+    if (await askConfirm('Delete this idea? This cannot be undone. Videos already made from it are not affected.')) {
+      await mutate(`/api/ideas/${encodeURIComponent(deleteIdea.dataset.deleteIdea)}`, 'DELETE', undefined, 'Idea deleted.').catch(() => {});
+    }
+    return;
   }
 
   const idea = event.target.closest('[data-generate-idea]');
@@ -1897,7 +1957,7 @@ document.addEventListener('click', async event => {
     const jobId = resume.dataset.resumeJob;
     const select = $$('[data-resume-stage-for]').find(item => item.dataset.resumeStageFor === jobId);
     const stage = select?.value;
-    if (confirm(`Resume this job from ${label(stage)}? Later checkpoints will be regenerated.`)) {
+    if (await askConfirm(`Resume this job from ${label(stage)}? Later checkpoints will be regenerated.`)) {
       await mutate(`/api/jobs/${encodeURIComponent(jobId)}/resume`, 'POST', { stage }, `Generation resumed from ${label(stage)}.`).catch(() => {});
     }
   }
@@ -1922,7 +1982,7 @@ document.addEventListener('click', async event => {
       adopt: 'Adopt the evidence-backed winner on YouTube and approve its learning for future plans?',
       cancel: 'Cancel this experiment and restore the control title and thumbnail?'
     };
-    if (prompts[action] && !confirm(prompts[action])) return;
+    if (prompts[action] && !await askConfirm(prompts[action])) return;
     const messages = {
       approve: 'Experiment plan approved.',
       start: 'Controlled experiment started.',
@@ -1995,7 +2055,7 @@ document.addEventListener('click', async event => {
     const card = replyApprove.closest('[data-reply-card]');
     const text = card?.querySelector('[data-reply-text]')?.value || '';
     if (!text.trim()) return showToast('Reply text is empty.', 'error');
-    if (confirm(`Post this reply to YouTube?\n\n${text}`)) {
+    if (await askConfirm(`Post this reply to YouTube?\n\n${text}`)) {
       await mutate(`/api/engagement/replies/${encodeURIComponent(replyApprove.dataset.replyApprove)}/approve`, 'POST', { confirmed: true, editedText: text }, 'Reply posted to YouTube.').catch(() => {});
       ui.engagementDetail = null;
       renderEngagement(ui.state?.engagement || {});
@@ -2006,7 +2066,7 @@ document.addEventListener('click', async event => {
   if (proposeShorts) {
     const productionId = proposeShorts.dataset.proposeShorts;
     const replacing = Boolean(document.querySelector('[data-short-card]'));
-    if (replacing && !confirm('Replace the current editable Short drafts? Rendered draft files will remain on disk but their manifest will be replaced.')) return;
+    if (replacing && !await askConfirm('Replace the current editable Short drafts? Rendered draft files will remain on disk but their manifest will be replaced.')) return;
     try {
       await api(`/api/content/${encodeURIComponent(productionId)}/shorts/propose`, {
         method: 'POST', body: JSON.stringify({ count: 3, replace: replacing })
@@ -2039,7 +2099,7 @@ document.addEventListener('click', async event => {
     if (!card || !productionId) return;
     const status = discoverabilityReview.matches('[data-discoverability-dismiss]') ? 'dismissed' : 'accepted';
     const reason = status === 'dismissed'
-      ? (prompt('Why is this finding a false positive? The reason will be retained on future matching audits.') || '')
+      ? (await askPrompt('Why is this finding a false positive? The reason will be retained on future matching audits.') || '')
       : '';
     if (status === 'dismissed' && !reason) return;
     try {
@@ -2072,7 +2132,7 @@ document.addEventListener('click', async event => {
     const productionId = $('#content-review-form')?.dataset.productionId;
     const clipId = card?.dataset.shortCard;
     const { privacyStatus } = shortFormData(card);
-    if (!productionId || !clipId || !confirm(`Upload this Short to YouTube now as ${privacyStatus}?`)) return;
+    if (!productionId || !clipId || !await askConfirm(`Upload this Short to YouTube now as ${privacyStatus}?`)) return;
     shortPublish.disabled = true;
     try {
       await mutate(`/api/content/${encodeURIComponent(productionId)}/shorts/${encodeURIComponent(clipId)}/publish-now`, 'POST', { confirmed: true, privacyStatus }, 'Short uploaded to YouTube.');
@@ -2105,7 +2165,7 @@ document.addEventListener('click', async event => {
         await refreshContentDialog(productionId, 'Vertical Short rendered locally with mobile captions.');
         return;
       }
-      if (!confirm('Confirm the inherited evidence, media rights, privacy, and publish time for this Short?')) return;
+      if (!await askConfirm('Confirm the inherited evidence, media rights, privacy, and publish time for this Short?')) return;
       await api(`/api/content/${encodeURIComponent(productionId)}/shorts/${encodeURIComponent(clipId)}/approve`, {
         method: 'POST', body: JSON.stringify({ ...values, confirmed: true })
       });
@@ -2151,7 +2211,7 @@ document.addEventListener('click', async event => {
         return;
       }
       if (sceneButton.matches('[data-scene-narration]')) {
-        if (!confirm('Regenerate narration for only this scene? This may consume TTS provider credits; the provider invoice is authoritative.')) return;
+        if (!await askConfirm('Regenerate narration for only this scene? This may consume TTS provider credits; the provider invoice is authoritative.')) return;
         await api(`/api/content/${encodeURIComponent(productionId)}/scenes/${encodeURIComponent(sceneId)}/narration`, {
           method: 'POST', body: JSON.stringify({ confirmCost: true })
         });
@@ -2162,7 +2222,7 @@ document.addEventListener('click', async event => {
       const message = estimate.paid
         ? `Regenerate only this scene with ${estimate.provider} (${estimate.generatedSeconds}s). This consumes provider credits; the provider invoice is authoritative. Continue?`
         : 'Regenerate only this scene with the configured image provider? A live image request may consume provider credits. Continue?';
-      if (!confirm(message)) return;
+      if (!await askConfirm(message)) return;
       await api(`/api/content/${encodeURIComponent(productionId)}/scenes/${encodeURIComponent(sceneId)}/regenerate`, {
         method: 'POST', body: JSON.stringify({ confirmPaid: estimate.paid })
       });
@@ -2180,10 +2240,10 @@ document.addEventListener('click', async event => {
     const enabled = silenceAction.matches('[data-intentional-silence]');
     let reason = '';
     if (enabled) {
-      reason = prompt('Why is this production intentionally silent? This reason is stored with the approval evidence.') || '';
+      reason = await askPrompt('Why is this production intentionally silent? This reason is stored with the approval evidence.') || '';
       if (!reason) return;
-      if (!confirm('Confirm that this production is intentionally silent. Captions and visuals will remain, and approval will record this override.')) return;
-    } else if (!confirm('Require narration again? Approval will be blocked until missing scene narration is regenerated and the video is rebuilt.')) {
+      if (!await askConfirm('Confirm that this production is intentionally silent. Captions and visuals will remain, and approval will record this override.')) return;
+    } else if (!await askConfirm('Require narration again? Approval will be blocked until missing scene narration is regenerated and the video is rebuilt.')) {
       return;
     }
     try {
@@ -2200,7 +2260,7 @@ document.addEventListener('click', async event => {
   const updateYouTube = event.target.closest('[data-update-youtube]');
   if (updateYouTube) {
     const form = $('#content-review-form');
-    if (confirm('Change the title, description, tags and thumbnail of the live YouTube video to what is shown here?')) {
+    if (await askConfirm('Change the title, description, tags and thumbnail of the live YouTube video to what is shown here?')) {
       try {
         updateYouTube.disabled = true;
         updateYouTube.textContent = 'Updating…';
@@ -2221,14 +2281,28 @@ document.addEventListener('click', async event => {
   const suggestDescription = event.target.closest('[data-suggest-description]');
   if (suggestDescription) {
     const form = $('#content-review-form');
-    if (form.elements.description.value.trim() && !confirm('Replace the description in the box with a new one? Nothing is saved or sent until you press Save draft or Update on YouTube.')) return;
+    if (form.elements.description.value.trim() && !await askConfirm('Replace the description in the box with a new one? Nothing is saved or sent until you press Save draft or Update on YouTube.')) return;
     suggestDescription.disabled = true;
     suggestDescription.textContent = 'Writing…';
     try {
-      const { description } = await api(`/api/content/${encodeURIComponent(suggestDescription.dataset.suggestDescription)}/description-suggestion`, { method: 'POST', body: JSON.stringify({ title: form.elements.title.value }) });
+      const productionId = suggestDescription.dataset.suggestDescription;
+      const { description } = await api(`/api/content/${encodeURIComponent(productionId)}/description-suggestion`, { method: 'POST', body: JSON.stringify({ title: form.elements.title.value, tags: form.elements.tags.value.split(',').map(tag => tag.trim()).filter(Boolean) }) });
       form.elements.description.value = description;
       form.elements.description.rows = 10;
-      showToast($('[data-update-youtube]') ? 'New description filled in. Press Update on YouTube to send it.' : 'New description filled in. Press Save draft to keep it.');
+      if ($('[data-update-youtube]')) {
+        // A live video changes on YouTube only after a yes.
+        if (await askConfirm('New description written. Put it on YouTube now?\n\nOK sends the title, description, tags and thumbnail shown here. Cancel keeps it in the box only.')) {
+          await api(`/api/content/${encodeURIComponent(productionId)}/update-youtube`, { method: 'POST', body: JSON.stringify({
+            title: form.elements.title.value, description, tags: form.elements.tags.value, confirmed: true
+          }) });
+          await refreshContentDialog(productionId, 'Description saved and sent to YouTube.');
+          return;
+        }
+        showToast('Description is in the box only. Press Update on YouTube to send it.');
+      } else {
+        await api(`/api/content/${encodeURIComponent(productionId)}`, { method: 'PATCH', body: JSON.stringify({ description }) });
+        showToast('New description saved.');
+      }
     } catch (error) {
       showToast(error.message, 'error');
     } finally {
@@ -2297,7 +2371,7 @@ document.addEventListener('click', async event => {
     const productionId = makeThumbnails.dataset.makeThumbnails;
     const count = Number(makeThumbnails.dataset.count);
     const text = $('#content-review-form [data-thumbnail-words]').value;
-    if (confirm(`Make ${count} new thumbnail${count > 1 ? 's' : ''} for about $${(count * 0.07).toFixed(2)}?`)) {
+    if (await askConfirm(`Make ${count} new thumbnail${count > 1 ? 's' : ''} for about $${(count * 0.07).toFixed(2)}?`)) {
       const buttons = document.querySelectorAll('[data-make-thumbnails]');
       buttons.forEach(button => { button.disabled = true; });
       makeThumbnails.textContent = 'Making… about a minute';
@@ -2315,10 +2389,27 @@ document.addEventListener('click', async event => {
     return;
   }
 
+  const deleteThumbnail = event.target.closest('[data-delete-thumbnail]');
+  if (deleteThumbnail) {
+    const { deleteThumbnail: productionId, index } = deleteThumbnail.dataset;
+    if (await askConfirm('Delete this thumbnail for good?')) {
+      try {
+        deleteThumbnail.disabled = true;
+        const { result } = await api(`/api/content/${encodeURIComponent(productionId)}/thumbnails/${index}`, { method: 'DELETE' });
+        showThumbnails(result);
+        showToast('Thumbnail deleted.');
+      } catch (error) {
+        deleteThumbnail.disabled = false;
+        showToast(error.message, 'error');
+      }
+    }
+    return;
+  }
+
   const useThumbnail = event.target.closest('[data-use-thumbnail]');
   if (useThumbnail) {
     const { useThumbnail: productionId, index, onYoutube } = useThumbnail.dataset;
-    const updateYouTube = onYoutube === 'true' && confirm('This video is already on YouTube. Change its thumbnail there too?\n\nOK changes it on YouTube. Cancel changes it only in this app.');
+    const updateYouTube = onYoutube === 'true' && await askConfirm('This video is already on YouTube. Change its thumbnail there too?\n\nOK changes it on YouTube. Cancel changes it only in this app.');
     try {
       useThumbnail.disabled = true;
       const response = await api(`/api/content/${encodeURIComponent(productionId)}/thumbnails/${index}/use`, { method: 'POST', body: JSON.stringify({ updateYouTube }) });
@@ -2334,7 +2425,7 @@ document.addEventListener('click', async event => {
   const finishAnimation = event.target.closest('[data-finish-animation]');
   if (finishAnimation) {
     const { finishAnimation: productionId, still, cost } = finishAnimation.dataset;
-    if (confirm(`Make ${still} clips for about $${Number(cost).toFixed(2)}? The video is rebuilt when they are ready.`)) {
+    if (await askConfirm(`Make ${still} clips for about $${Number(cost).toFixed(2)}? The video is rebuilt when they are ready.`)) {
       try {
         finishAnimation.disabled = true;
         await api(`/api/content/${encodeURIComponent(productionId)}/animation`, { method: 'POST', body: JSON.stringify({ confirmPaid: true }) });
@@ -2350,7 +2441,7 @@ document.addEventListener('click', async event => {
   const rebuildScenes = event.target.closest('[data-rebuild-scenes]');
   if (rebuildScenes) {
     const productionId = rebuildScenes.dataset.rebuildScenes;
-    if (confirm('Rebuild a new final MP4 from the current scene timeline? The previous final video will be preserved.')) {
+    if (await askConfirm('Rebuild a new final MP4 from the current scene timeline? The previous final video will be preserved.')) {
       try {
         await api(`/api/content/${encodeURIComponent(productionId)}/scenes/rebuild`, { method: 'POST', body: '{}' });
         await refreshContentDialog(productionId, 'Final video rebuilt from the repaired timeline. Review it before approval.');
@@ -2420,7 +2511,7 @@ document.addEventListener('click', async event => {
 
   const publishNow = event.target.closest('[data-publish-now-content]');
   if (publishNow) {
-    if (!confirm('Publish this video to YouTube now using the selected privacy setting?')) return;
+    if (!await askConfirm('Publish this video to YouTube now using the selected privacy setting?')) return;
     try {
       // Save first, so the upload uses what is on screen.
       await mutate(`/api/content/${encodeURIComponent(publishNow.dataset.publishNowContent)}`, 'PATCH', contentFormData(), 'Draft saved.');
@@ -2432,7 +2523,7 @@ document.addEventListener('click', async event => {
 
   const deleteSchedule = event.target.closest('[data-delete-schedule]');
   if (deleteSchedule) {
-    if (!confirm('Delete this schedule entry? The generated content and assets will be kept.')) return;
+    if (!await askConfirm('Delete this schedule entry? The generated content and assets will be kept.')) return;
     try {
       await mutate(`/api/content/${encodeURIComponent(deleteSchedule.dataset.deleteSchedule)}/schedule`, 'DELETE', undefined, 'Schedule deleted; generated content was kept.');
       await openContent(deleteSchedule.dataset.deleteSchedule);
@@ -2442,7 +2533,7 @@ document.addEventListener('click', async event => {
 
   const remove = event.target.closest('[data-delete-content]');
   if (remove) {
-    if (!confirm('Permanently delete this video and its files? This cannot be undone.')) return;
+    if (!await askConfirm('Permanently delete this video and its files? This cannot be undone.')) return;
     try {
       await mutate(`/api/content/${encodeURIComponent(remove.dataset.deleteContent)}`, 'DELETE', undefined, 'Video deleted.');
       $('#content-dialog').close();
@@ -2452,7 +2543,7 @@ document.addEventListener('click', async event => {
 
   const reject = event.target.closest('[data-reject-content]');
   if (reject) {
-    const notes = prompt('Why are you rejecting this content?', 'Needs a different angle');
+    const notes = await askPrompt('Why are you rejecting this content?', 'Needs a different angle');
     if (notes !== null) {
       await mutate(`/api/content/${encodeURIComponent(reject.dataset.rejectContent)}/reject`, 'POST', { notes }, 'Content rejected.').catch(() => {});
       $('#content-dialog').close();
@@ -2460,7 +2551,7 @@ document.addEventListener('click', async event => {
   }
 
   const retry = event.target.closest('[data-retry-content]');
-  if (retry && confirm('Generate a fresh version using the same topic?')) {
+  if (retry && await askConfirm('Generate a fresh version using the same topic?')) {
     await mutate(`/api/content/${encodeURIComponent(retry.dataset.retryContent)}/retry`, 'POST', {}, 'Regeneration started.').catch(() => {});
     $('#content-dialog').close();
   }
@@ -2630,14 +2721,14 @@ $('#pause-operator-button').addEventListener('click', async () => {
 
 $('#cancel-operator-run').addEventListener('click', async event => {
   const runId = event.currentTarget.dataset.runId;
-  if (runId && confirm('Stop this autonomous run after the current agent stage?')) {
+  if (runId && await askConfirm('Stop this autonomous run after the current agent stage?')) {
     await mutate(`/api/operator/runs/${encodeURIComponent(runId)}/cancel`, 'POST', {}, 'Operator stop requested.').catch(() => {});
   }
 });
 
 $('#resume-operator-run').addEventListener('click', async event => {
   const runId = event.currentTarget.dataset.runId;
-  if (runId && confirm('Resume this operator run from its saved editorial plan and generation checkpoints?')) {
+  if (runId && await askConfirm('Resume this operator run from its saved editorial plan and generation checkpoints?')) {
     await mutate(`/api/operator/runs/${encodeURIComponent(runId)}/resume`, 'POST', {}, 'Autonomous operator resumed.').catch(() => {});
   }
 });
@@ -2655,6 +2746,7 @@ $('#generate-form').addEventListener('submit', async event => {
     style: values.style || null,
     length: values.length || 'medium',
     captionStyle: values.captionStyle || undefined,
+    burnCaptions: values.burnCaptions || undefined,
     motionEffect: values.motionEffect || undefined,
     videoType: values.videoType || undefined,
     reviewFirst: true,
@@ -2982,7 +3074,7 @@ document.addEventListener('click', async event => {
 
   const approveOpp = event.target.closest('[data-approve-opp]');
   if (approveOpp) {
-    if (!confirm('Approve this opportunity and add it to the editorial backlog & Autonomous Operator planning?')) return;
+    if (!await askConfirm('Approve this opportunity and add it to the editorial backlog & Autonomous Operator planning?')) return;
     await mutate(`/api/opportunities/${encodeURIComponent(approveOpp.dataset.approveOpp)}/approve`, 'POST', { confirmed: true }, 'Opportunity approved and promoted to backlog.').catch(() => {});
     return;
   }
@@ -3110,7 +3202,7 @@ document.addEventListener('click', async event => {
   const approveLoc = event.target.closest('[data-approve-loc]');
   if (approveLoc) {
     const prodId = $('#content-review-form')?.dataset.productionId;
-    if (!prodId || !confirm('Approve this translated language package?')) return;
+    if (!prodId || !await askConfirm('Approve this translated language package?')) return;
     try {
       await mutate(`/api/content/${encodeURIComponent(prodId)}/localizations/${encodeURIComponent(approveLoc.dataset.approveLoc)}/approve`, 'POST', { confirmed: true }, 'Localization approved.');
       await refreshContentDialog(prodId);
@@ -3121,7 +3213,7 @@ document.addEventListener('click', async event => {
   const publishLoc = event.target.closest('[data-publish-loc]');
   if (publishLoc) {
     const prodId = $('#content-review-form')?.dataset.productionId;
-    if (!prodId || !confirm('Publish localized title, description, and captions to the live YouTube video?')) return;
+    if (!prodId || !await askConfirm('Publish localized title, description, and captions to the live YouTube video?')) return;
     try {
       await mutate(`/api/content/${encodeURIComponent(prodId)}/localizations/${encodeURIComponent(publishLoc.dataset.publishLoc)}/publish`, 'POST', { confirmed: true }, 'Localized metadata & captions published.');
       await refreshContentDialog(prodId);
@@ -3165,6 +3257,7 @@ $('#profile-form').addEventListener('submit', async event => {
       default_video_length: values.defaultVideoLength || 'medium',
       default_video_type: values.defaultVideoType || 'still',
       default_caption_style: values.defaultCaptionStyle || 'clean-bottom',
+      burn_main_captions: values.burnMainCaptions || 'on',
       video_motion_effect: values.videoMotionEffect || 'kenburns',
       video_provider: values.videoProvider,
       video_generation_mode: values.videoGenerationMode,
@@ -3261,7 +3354,7 @@ document.addEventListener('click', async event => {
   const arch = event.target.closest('[data-archive-workspace]');
   if (arch) {
     const id = arch.dataset.archiveWorkspace;
-    if (!confirm(`Archive workspace "${id}"? Its SQLite database and media remain intact on disk.`)) return;
+    if (!await askConfirm(`Archive workspace "${id}"? Its SQLite database and media remain intact on disk.`)) return;
     try {
       await api(`/api/workspaces/${encodeURIComponent(id)}/archive`, { method: 'POST' });
       showToast(`Workspace "${id}" archived.`);

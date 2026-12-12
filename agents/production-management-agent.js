@@ -53,7 +53,7 @@ class ProductionManagementAgent {
     try {
       this.logger.info('Processing content for production...');
       
-      const { strategy, script, thumbnail, seo, jobId = null, captionStyle = null, motionEffect = null, voiceover = null } = contentData;
+      const { strategy, script, thumbnail, seo, jobId = null, captionStyle = null, burnCaptions = null, motionEffect = null, voiceover = null } = contentData;
       
       spend.name(script.title);
 
@@ -90,6 +90,7 @@ class ProductionManagementAgent {
       };
       productionData.jobId = jobId;
       productionData.captionStyle = captionStyle;
+      productionData.burnCaptions = burnCaptions;
       productionData.motionEffect = motionEffect;
       
       // Add to pipeline
@@ -679,7 +680,8 @@ class ProductionManagementAgent {
           : { requestedProvider: 'slideshow', actualProvider: 'slideshow', model: 'local-ffmpeg', scenes: [] };
       }
       const producedPath = timed ? await story.renderVideo(this.aiVideoGenerator, beats, productionData.assets.audio.path, finalVideoPath, {
-        motionEffect: productionData.motionEffect || await this.db.getSetting?.('video_motion_effect')
+        motionEffect: productionData.motionEffect || await this.db.getSetting?.('video_motion_effect'),
+        ...await story.burnedCaptionOptions(this.db, beats, path.join(this.resolveDataRoot(), 'captions', `${productionData.id}_burn`), productionData.captionStyle, productionData.burnCaptions)
       }) : await this.aiVideoGenerator.generateVideo(
         productionData.script,
         productionData.assets.video.visualAssets || [],

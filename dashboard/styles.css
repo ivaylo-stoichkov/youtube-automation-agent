@@ -525,6 +525,7 @@ label:has(input:disabled) > span { color: var(--muted); }
 .experiment-thumb:has(input:checked) { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(110, 168, 255, .18); }
 .experiment-thumb input { width: auto; position: absolute; opacity: 0; }
 .experiment-thumb img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: var(--surface-inset); }
+.idea-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
 .title-suggestions { display: grid; gap: 8px; }
 .suggestion-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .suggestion-list .button { width: 100%; justify-content: space-between; text-align: left; white-space: normal; }
@@ -1022,3 +1023,10 @@ kbd { font-family: var(--font-sans); border: 1px solid var(--line-strong); paddi
 .animation-panel { margin-top: 14px; }
 .animation-panel p { margin: 6px 0 10px; }
 .animation-panel .animation-error { color: var(--text-3, inherit); overflow-wrap: anywhere; }
+
+/* In-app confirm / prompt box (replaces the browser's own boxes) */
+.ask-dialog { width: min(440px, calc(100vw - 32px)); padding: 24px; }
+.ask-body { display: grid; gap: 10px; font-size: 15px; line-height: 1.5; }
+.ask-body p { margin: 0; white-space: pre-wrap; }
+.ask-input { width: 100%; margin-top: 6px; }
+.ask-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }

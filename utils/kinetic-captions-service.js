@@ -270,13 +270,13 @@ function escapeFFmpegFilterPath(filePath) {
     .replaceAll("'", "\\'");
 }
 
-function buildBurnFilter(captionsPath, styleId = 'kinetic-pop') {
+function buildBurnFilter(captionsPath, styleId = 'kinetic-pop', layout = {}) {
   const escaped = escapeFFmpegFilterPath(captionsPath);
   const ext = path.extname(captionsPath).toLowerCase();
   if (ext === '.ass' || (isValidCaptionStyle(styleId) && getCaptionStyle(styleId).format === 'ass' && ext !== '.srt')) {
     return `ass='${escaped}'`;
   }
-  return `subtitles='${escaped}':force_style='FontName=Arial,FontSize=18,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=1,Alignment=2,MarginV=170'`;
+  return `subtitles='${escaped}':force_style='FontName=Arial,FontSize=${layout.fontSize ?? 18},Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=1,Alignment=2,MarginV=${layout.marginV ?? 170}'`;
 }
 
 async function writeCaptionArtifacts(scenes, totalDuration, basePathWithoutExt, options = {}) {

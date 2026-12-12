@@ -679,7 +679,10 @@ class SceneRepairService {
         imagePath: scene.assetType === 'image' ? scene.assetPath : null,
         videoPath: scene.assetType === 'video' ? scene.assetPath : null
       })), audioPath, finalPath, {
-        motionEffect: await this.db.getSetting?.('video_motion_effect'), allowSilent: allIntentionalSilence
+        motionEffect: await this.db.getSetting?.('video_motion_effect'), allowSilent: allIntentionalSilence,
+        // Subtitles are drawn into the picture, as they are in a new video.
+        ...await story().burnedCaptionOptions(this.db, timed.map(scene => ({ scriptText: scene.scriptText, duration: Number(scene.duration) })),
+          path.join(this.dataRoot, 'captions', `${productionId}_burn_${timestamp}`), null)
       });
     } else {
       await this.videoGenerator.renderMediaTimeline(scenes.map(scene => ({

@@ -1,3 +1,5 @@
+const fs = require('fs').promises;
+const path = require('path');
 const story = require('./character-story');
 
 // Extra thumbnails for a video that already exists, so several can be compared.
@@ -48,4 +50,21 @@ async function chooseOption({ db, bundle, index }) {
   return option;
 }
 
-module.exports = { createOptions, chooseOption };
+// Removes a thumbnail that is not in use, and its file when nothing else points at it.
+async function deleteOption({ db, bundle, index }) {
+  const options = bundle.assets.thumbnailOptions || [];
+  const option = options[index];
+  if (!option) throw new Error('That thumbnail no longer exists');
+  const inUse = [bundle.assets.thumbnail?.path, bundle.schedule?.metadata?.thumbnail?.path];
+  if (inUse.includes(option.path)) throw new Error('This thumbnail is in use. Choose another one first.');
+  await saveAssets(db, bundle.id, assets => ({
+    ...assets,
+    thumbnailOptions: (assets.thumbnailOptions || []).filter(item => item.path !== option.path)
+  }));
+  const folder = path.resolve(__dirname, '..', 'uploads', 'thumbnails');
+  const file = path.resolve(option.path);
+  const shared = bundle.assets.thumbnail?.originalPath === option.path || bundle.assets.thumbnail?.optimizedPath === option.path;
+  if (file.startsWith(folder + path.sep) && !shared) await fs.unlink(file).catch(() => {});
+}
+
+module.exports = { createOptions, chooseOption, deleteOption };

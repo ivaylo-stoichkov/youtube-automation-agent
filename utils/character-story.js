@@ -232,6 +232,23 @@ async function animateBeats(generator, beats, videoType, directory, logger, onMa
   return result;
 }
 
+// Subtitles drawn into a wide video: the options addAudioToVideo needs to burn them in.
+async function burnedCaptionOptions(db, scenes, basePath, requestedStyle, requested = null) {
+  // A choice for this video wins over the setting; subtitles are on unless switched off.
+  const setting = (await db.getSetting?.('burn_main_captions')) || 'on';
+  if ((requested || setting) === 'off') return {};
+  const { writeCaptionArtifacts, isValidCaptionStyle } = require('./kinetic-captions-service');
+  const stored = (await db.getSetting?.('default_caption_style')) || null;
+  const styleId = [requestedStyle, stored].find(style => isValidCaptionStyle(style)) || 'clean-bottom';
+  const total = scenes.reduce((sum, scene) => sum + Number(scene.duration || 0), 0);
+  const artifacts = await writeCaptionArtifacts(scenes, total, basePath, { styleId, width: 1920, height: 1080 });
+  return {
+    burnCaptions: true, captionsPath: artifacts.burnPath, captionStyle: styleId,
+    // The usual position suits tall Shorts. A wide video keeps its words near the bottom edge.
+    captionLayout: { fontSize: 15, marginV: 12 }
+  };
+}
+
 async function renderVideo(generator, beats, audioPath, outputPath, options = {}) {
   const work = `${outputPath}.parts`;
   await fs.mkdir(work, { recursive: true });
@@ -277,5 +294,6 @@ module.exports = {
   clipSeconds,
   OPENING_SECONDS,
   renderVideo,
+  burnedCaptionOptions,
   VIDEO_TYPES
 };

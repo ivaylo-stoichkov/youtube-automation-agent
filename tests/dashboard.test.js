@@ -108,12 +108,12 @@ test('Creator dashboard in an isolated workspace', async t => {
       // Only the isolated demo handles this request. Stub selection so a local
       // API_KEY cannot trigger an interactive prompt during a test.
       await page.route('**/api/workspaces/ai-workflow-lab/select', route => route.fulfill({ json: { success: true } }));
-      page.once('dialog', dialog => dialog.dismiss());
       await page.selectOption('#workspace-switcher', 'ai-workflow-lab');
+      await page.click('.ask-dialog button:has-text("Cancel")');
       assert.equal(await page.inputValue('#workspace-switcher'), 'default');
-      page.once('dialog', dialog => dialog.accept());
       const reload = page.waitForEvent('domcontentloaded');
       await page.selectOption('#workspace-switcher', 'ai-workflow-lab');
+      await page.click('.ask-dialog button:has-text("OK")');
       await reload;
       await page.waitForSelector('.welcome');
       assert.equal(await page.inputValue('#workspace-switcher'), 'ai-workflow-lab');

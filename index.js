@@ -578,6 +578,11 @@ class YouTubeAutomationAgent {
       value.captionStyle = body.captionStyle;
     }
 
+    if (body.burnCaptions !== undefined && body.burnCaptions !== null && body.burnCaptions !== '') {
+      if (!['on', 'off'].includes(body.burnCaptions)) return { valid: false, status: 400, error: 'burnCaptions must be on or off' };
+      value.burnCaptions = body.burnCaptions;
+    }
+
     if (body.motionEffect !== undefined && body.motionEffect !== null && body.motionEffect !== '') {
       if (!['kenburns', 'static'].includes(String(body.motionEffect).toLowerCase())) {
         return { valid: false, status: 400, error: 'motionEffect must be kenburns or static' };
@@ -1517,7 +1522,16 @@ class YouTubeAutomationAgent {
         const raw = await spend.during(null, () => text.generateText(prompt, { maxTokens: 900, temperature: 0.7 }));
         const description = String(raw).replace(/^```\w*\s*|```\s*$/g, '').replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
         if (description.length < 80 || /\[[^\]]*\]/.test(description)) throw new Error('The AI did not return a usable description. Try again.');
-        return res.json({ success: true, description: description.slice(0, 5000) });
+        // Hashtags always end the description; the first three also show above the title on YouTube.
+        let final = description;
+        if (!/(^|\s)#[\p{L}\p{N}_]+/u.test(final)) {
+          const tags = (Array.isArray(req.body?.tags) ? req.body.tags : bundle.editorData.tags || bundle.seo?.tags || [])
+            .map(tag => String(tag).replace(/[^\p{L}\p{N}]+/gu, ''))
+            .filter(tag => tag && tag.length <= 24);
+          const hashtags = [...new Set(tags.map(tag => `#${tag.toLowerCase()}`))].slice(0, 5);
+          if (hashtags.length) final += `\n\n${hashtags.join(' ')}`;
+        }
+        return res.json({ success: true, description: final.slice(0, 5000) });
       } catch (error) {
         return res.status(400).json({ success: false, error: error.message });
       }
@@ -1620,6 +1634,17 @@ class YouTubeAutomationAgent {
         return res.status(400).json({ success: false, error: error.message });
       } finally {
         this.makingThumbnails.delete(productionId);
+      }
+    });
+
+    this.app.delete('/api/content/:productionId/thumbnails/:index', protect, async (req, res) => {
+      try {
+        const bundle = await this.db.getProductionBundle(req.params.productionId);
+        if (!bundle) return res.status(404).json({ success: false, error: 'Content not found' });
+        await thumbnails.deleteOption({ db: this.db, bundle, index: Number(req.params.index) });
+        return res.json({ success: true, result: this.decorateContentBundle(await this.db.getProductionBundle(bundle.id)) });
+      } catch (error) {
+        return res.status(400).json({ success: false, error: error.message });
       }
     });
 
@@ -2101,6 +2126,11 @@ class YouTubeAutomationAgent {
       return res.json({ success: true, result: idea });
     });
 
+    this.app.delete('/api/ideas/:ideaId', protect, async (req, res) => {
+      if (!await this.db.deleteContentIdea(req.params.ideaId)) return res.status(404).json({ error: 'Idea not found' });
+      return res.json({ success: true });
+    });
+
     this.app.post('/api/ideas/:ideaId/generate', protect, async (req, res) => {
       const idea = await this.db.updateContentIdea(req.params.ideaId, { status: 'generating' });
       if (!idea) return res.status(404).json({ error: 'Idea not found' });
@@ -2166,6 +2196,10 @@ class YouTubeAutomationAgent {
         if (aiTextModel.length > 120) return res.status(400).json({ error: 'Text model must be 120 characters or less' });
         await this.db.setSetting('ai_text_model', aiTextModel);
         this.applyTextModelOverride(aiTextModel);
+      }
+      if (req.body?.burn_main_captions !== undefined) {
+        if (!['on', 'off'].includes(req.body.burn_main_captions)) return res.status(400).json({ error: 'Subtitles in the video must be on or off' });
+        await this.db.setSetting('burn_main_captions', req.body.burn_main_captions);
       }
       if (req.body?.default_caption_style !== undefined) {
         const captionStyle = String(req.body.default_caption_style || '').trim();
@@ -2459,9 +2493,9 @@ class YouTubeAutomationAgent {
       ...validation.value,
       source: input.source || 'manual'
     });
-    const { reviewFirst, captionStyle, motionEffect, videoType } = validation.value;
+    const { reviewFirst, captionStyle, burnCaptions, motionEffect, videoType } = validation.value;
     // Kept with the job so that continuing or resuming it uses the same choices.
-    await this.db.updateGenerationJob(job.id, { details: { options: { reviewFirst, captionStyle, motionEffect, videoType } } });
+    await this.db.updateGenerationJob(job.id, { details: { options: { reviewFirst, captionStyle, burnCaptions, motionEffect, videoType } } });
 
     const work = this.runGenerationJob(job.id, validation.value)
       .catch(error => this.logger.error(`Generation job ${job.id} failed:`, error))
@@ -2579,6 +2613,7 @@ class YouTubeAutomationAgent {
         jobId,
         strategyContext: input.strategyContext,
         captionStyle: input.captionStyle,
+        burnCaptions: input.burnCaptions,
         motionEffect: input.motionEffect,
         videoType: input.videoType,
         reviewFirst: input.reviewFirst
@@ -2724,6 +2759,7 @@ class YouTubeAutomationAgent {
         jobId,
         voiceover,
         captionStyle: options.captionStyle,
+        burnCaptions: options.burnCaptions,
         motionEffect: options.motionEffect
       })
     );

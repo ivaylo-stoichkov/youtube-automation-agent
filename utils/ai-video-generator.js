@@ -1507,7 +1507,7 @@ class AIVideoGenerator {
       }
 
       if (captionsPath) {
-        const burnFilter = buildBurnFilter(captionsPath, options.captionStyle || studioSettings.captionStyle || 'clean-bottom');
+        const burnFilter = buildBurnFilter(captionsPath, options.captionStyle || studioSettings.captionStyle || 'clean-bottom', options.captionLayout);
         filterParts.push(`[0:v]${burnFilter},format=yuv420p[vout]`);
         videoMap = '[vout]';
       }
