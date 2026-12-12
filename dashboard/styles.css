@@ -1012,3 +1012,7 @@ kbd { font-family: var(--font-sans); border: 1px solid var(--line-strong); paddi
 .draft-section { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
 .draft-dialog textarea { resize: vertical; line-height: 1.5; }
 .draft-actions { position: sticky; bottom: 0; background: var(--panel); box-shadow: 0 40px 0 var(--panel); padding: 12px 0; flex-wrap: wrap; }
+
+.animation-panel { margin-top: 14px; }
+.animation-panel p { margin: 6px 0 10px; }
+.animation-panel .animation-error { color: var(--text-3, inherit); overflow-wrap: anywhere; }

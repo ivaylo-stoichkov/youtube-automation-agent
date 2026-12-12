@@ -175,8 +175,11 @@ async function narrate(generator, beats, audioPath, measure = getMediaDuration) 
   }
 }
 
+// The video model makes clips of a few seconds only.
+const clipSeconds = duration => Math.min(10, Math.max(3, Math.ceil(duration)));
+
 // Turns pictures into moving clips. A clip that fails leaves its still picture in place.
-async function animateBeats(generator, beats, videoType, directory, logger) {
+async function animateBeats(generator, beats, videoType, directory, logger, onMade) {
   let start = 0;
   const wanted = beats.filter(beat => {
     const opening = start < OPENING_SECONDS;
@@ -188,25 +191,33 @@ async function animateBeats(generator, beats, videoType, directory, logger) {
   await fs.mkdir(directory, { recursive: true });
 
   const animate = async beat => {
-    const file = path.join(directory, `motion_${String(beats.indexOf(beat)).padStart(3, '0')}.mp4`);
+    const file = path.join(directory, beat.clipName || `motion_${String(beats.indexOf(beat)).padStart(3, '0')}.mp4`);
     if (!await fs.stat(file).then(stat => stat.size > 0).catch(() => false)) {
       const prompt = [
         'Animate this illustration as smooth 2D cartoon animation. Keep the characters, art style and setting exactly as drawn.',
         `What happens: ${beat.prompt || beat.text}`,
         'The characters move naturally, blink and react, with a gentle camera move. One continuous shot. No speech, no music, no new text.'
       ].join('\n');
-      const seconds = Math.min(10, Math.max(3, Math.ceil(beat.duration)));
+      const seconds = clipSeconds(beat.duration);
       await generator.animateImage(prompt, beat.imagePath, file, seconds);
     }
     beat.videoPath = file;
     result.made += 1;
+    onMade?.(result.made);
   };
+  // Once the day's clips are used up, further requests can only fail.
+  let dailyLimitReached = false;
   const attempt = async beat => {
+    if (dailyLimitReached) return false;
     try {
-      await animate(beat).catch(() => animate(beat));
+      await animate(beat).catch(error => {
+        if (/per day/i.test(error.message)) throw error;
+        return animate(beat);
+      });
       return true;
     } catch (error) {
       result.error = error.message;
+      dailyLimitReached = /per day/i.test(error.message);
       logger?.warn(`Animation failed, keeping the still picture: ${error.message}`);
       return false;
     }
@@ -263,6 +274,8 @@ module.exports = {
   makePictures,
   narrate,
   animateBeats,
+  clipSeconds,
+  OPENING_SECONDS,
   renderVideo,
   VIDEO_TYPES
 };

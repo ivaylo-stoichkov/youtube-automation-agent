@@ -4,6 +4,9 @@ const path = require('path');
 const sharp = require('sharp');
 const { getMediaDuration, runFFmpeg } = require('./ffmpeg');
 const { ProvenanceService } = require('./provenance-service');
+const spend = require('./spend');
+// Loaded when first used: character-story also reads from this file.
+const story = () => require('./character-story');
 
 const VIDEO_EXTENSIONS = new Set(['.mp4']);
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
@@ -134,6 +137,107 @@ class SceneRepairService {
     this.logger = options.logger || { info() {}, warn() {}, error() {} };
     this.dataRoot = options.dataRoot || path.join(__dirname, '..', 'data');
     this.getMediaDuration = options.getMediaDuration || getMediaDuration;
+    // Clips being made for finished videos, by production. Only the last run of each is kept.
+    this.animationRuns = new Map();
+  }
+
+  // Scenes of an animated video that are still showing their picture.
+  stillScenes(bundle) {
+    const videoType = bundle.strategy?.requestedVideoType;
+    if (videoType !== 'animated' && videoType !== 'opening') return [];
+    let start = 0;
+    return (bundle.scenes || []).filter(scene => {
+      const wanted = videoType === 'animated' || start < story().OPENING_SECONDS;
+      start += Number(scene.duration);
+      return wanted && scene.assetType === 'image' && scene.assetOrigin === 'generated' && !scene.locked;
+    });
+  }
+
+  animationStatus(bundle) {
+    const run = this.animationRuns.get(bundle.id);
+    const still = this.stillScenes(bundle);
+    if (!still.length && !run) return null;
+    const seconds = still.reduce((sum, scene) => sum + story().clipSeconds(scene.duration), 0);
+    return {
+      still: still.length,
+      scenes: (bundle.scenes || []).length,
+      cost: Number(spend.geminiVideoCost(seconds).toFixed(2)),
+      running: Boolean(run?.running),
+      total: run?.total || 0,
+      made: run?.made || 0,
+      error: run ? run.error : bundle.assets?.video?.animation?.error || null
+    };
+  }
+
+  // Everything that would stop a rebuild, so that no clip is paid for when the video cannot be put together.
+  async rebuildBlockers(scenes) {
+    const missing = [];
+    for (const scene of scenes) {
+      if (!['current', 'intentional_silence'].includes(scene.narrationStatus)) {
+        missing.push(`${scene.label}: narration is ${String(scene.narrationStatus || 'unavailable').replaceAll('_', ' ')}`);
+      }
+      if (scene.status === 'visual_stale') missing.push(`${scene.label}: visual prompt changed but the asset was not regenerated or replaced`);
+      if (['generating', 'missing_asset'].includes(scene.status)) missing.push(`${scene.label}: scene status is ${scene.status.replaceAll('_', ' ')}`);
+      if (!scene.assetPath || !await this.pathExists(scene.assetPath)) missing.push(`${scene.label}: visual asset is missing`);
+      if (scene.assetOrigin === 'uploaded' && !scene.rightsConfirmed) missing.push(`${scene.label}: media rights are not confirmed`);
+    }
+    return missing;
+  }
+
+  async finishAnimation(productionId, input = {}, onFinished) {
+    if (input.confirmPaid !== true) throw this.error('Confirm the paid clips before starting', 409, 'PAID_CONFIRMATION_REQUIRED');
+    if (this.animationRuns.get(productionId)?.running) throw this.error('Clips are already being made for this video', 409);
+    const run = { running: true, total: 0, made: 0, error: null };
+    const previous = this.animationRuns.get(productionId);
+    // Claimed before the first await, so a second press cannot start a second paid run.
+    this.animationRuns.set(productionId, run);
+    try {
+      const bundle = await this.getEditableBundle(productionId);
+      const still = this.stillScenes(bundle);
+      if (!still.length) throw this.error('Every scene that should move already does', 409);
+      const blockers = await this.rebuildBlockers(bundle.scenes);
+      if (blockers.length) throw this.error(`Fix these scenes first: ${blockers.join('; ')}`, 409);
+      if (!this.videoGenerator?.gemini?.interactions) throw this.error('Add a Gemini key to animate pictures', 409);
+      run.total = still.length;
+      const job = await this.db.getRow?.('SELECT id FROM generation_jobs WHERE production_id = ?', [productionId]);
+      run.done = spend.during(job?.id || null, () => this.animateScenes(bundle, still, run))
+        .then(() => onFinished?.())
+        .catch(error => {
+          // An FFmpeg failure carries its whole command; only its last line says what went wrong.
+          run.error = String(error.message).trim().split('\n').pop().slice(0, 200);
+          this.logger.warn(`Could not finish the animation: ${error.message}`);
+        })
+        .finally(() => { run.running = false; });
+      return run;
+    } catch (error) {
+      if (previous) this.animationRuns.set(productionId, previous);
+      else this.animationRuns.delete(productionId);
+      throw error;
+    }
+  }
+
+  async animateScenes(bundle, still, run) {
+    const beats = still.map(scene => ({
+      prompt: scene.prompt, text: scene.scriptText, duration: scene.duration,
+      imagePath: scene.assetPath, clipName: `motion_${scene.id}.mp4`
+    }));
+    const directory = path.join(this.dataRoot, 'assets', bundle.id);
+    const result = await story().animateBeats(this.videoGenerator, beats, 'animated', directory, this.logger, made => { run.made = made; });
+    run.error = result.error;
+    if (!result.made) return;
+    for (const [index, scene] of still.entries()) {
+      if (!beats[index].videoPath) continue;
+      const next = await this.db.updateProductionScene(bundle.id, scene.id, {
+        assetType: 'video', assetPath: beats[index].videoPath, provider: 'gemini',
+        model: this.videoGenerator.geminiVideoModel?.() || null, containsSyntheticMedia: true,
+        status: 'needs_rebuild', revision: scene.revision + 1
+      });
+      await this.db.saveProductionSceneRevision({
+        productionId: bundle.id, sceneId: scene.id, action: 'animate', before: scene, after: next,
+        costEvidence: { billed: true, provider: 'gemini' }
+      });
+    }
+    await this.rebuild(bundle.id);
   }
 
   async ensureManifest(bundle) {
@@ -470,7 +574,8 @@ class SceneRepairService {
       });
       return { scene: next, estimate };
     } catch (error) {
-      await this.db.updateProductionScene(productionId, sceneId, { status: 'failed' }).catch(() => {});
+      // Nothing was replaced, so the scene keeps what it had. The revision below records the failure.
+      await this.db.updateProductionScene(productionId, sceneId, { status: before.status }).catch(() => {});
       await this.db.saveProductionSceneRevision({
         productionId, sceneId, action: 'regenerate', status: 'failed', before,
         after: {}, costEvidence: estimate, error: error.message
@@ -536,18 +641,11 @@ class SceneRepairService {
     const bundle = await this.getEditableBundle(productionId);
     const scenes = await this.db.listProductionScenes(productionId);
     if (!scenes.length) throw this.error('No scene manifest is available', 409);
-    const missing = [];
+    const missing = await this.rebuildBlockers(scenes);
     const fullNarrationReady = await this.videoGenerator.isUsableAudioFile(bundle.assets?.audio?.path);
     const currentSceneAudio = [];
     for (const scene of scenes) {
-      if (!['current', 'intentional_silence'].includes(scene.narrationStatus)) {
-        missing.push(`${scene.label}: narration is ${String(scene.narrationStatus || 'unavailable').replaceAll('_', ' ')}`);
-      }
       if (scene.narrationStatus === 'current') currentSceneAudio.push(Boolean(scene.audioPath && await this.pathExists(scene.audioPath)));
-      if (scene.status === 'visual_stale') missing.push(`${scene.label}: visual prompt changed but the asset was not regenerated or replaced`);
-      if (['failed', 'generating', 'missing_asset'].includes(scene.status)) missing.push(`${scene.label}: scene status is ${scene.status.replaceAll('_', ' ')}`);
-      if (!scene.assetPath || !await this.pathExists(scene.assetPath)) missing.push(`${scene.label}: visual asset is missing`);
-      if (scene.assetOrigin === 'uploaded' && !scene.rightsConfirmed) missing.push(`${scene.label}: media rights are not confirmed`);
     }
     if (currentSceneAudio.some(Boolean) && currentSceneAudio.some(value => !value)) {
       missing.push('The scene narration mix is incomplete; regenerate every missing narration segment');
@@ -562,15 +660,35 @@ class SceneRepairService {
     const captionsPath = path.join(this.dataRoot, 'captions', `${productionId}_repair_${timestamp}.srt`);
     await fs.mkdir(path.dirname(finalPath), { recursive: true });
     await fs.mkdir(path.dirname(captionsPath), { recursive: true });
-    await this.videoGenerator.renderMediaTimeline(scenes.map(scene => ({
-      type: scene.assetType, path: scene.assetPath, duration: scene.duration
-    })), visualPath);
-
-    const audioPath = await this.rebuildNarration(productionId, scenes, bundle.assets?.audio?.path, timestamp);
     const allIntentionalSilence = scenes.every(scene => scene.narrationStatus === 'intentional_silence');
-    await this.videoGenerator.addAudioToVideo(visualPath, audioPath, finalPath, { allowSilent: allIntentionalSilence });
-    await fs.unlink(visualPath).catch(() => {});
-    await fs.writeFile(captionsPath, this.buildSRT(scenes));
+    const beats = bundle.assets?.video?.beats;
+    // While the narration is as first recorded, it is used whole. Joining the cut pieces again can click.
+    const untouched = Boolean(beats?.length === scenes.length && await this.pathExists(bundle.assets?.audio?.path)) &&
+      scenes.every((scene, index) => scene.narrationStatus === 'current' &&
+        path.basename(scene.audioPath || '') === `${String(index).padStart(3, '0')}_r1.mp3` &&
+        Math.abs(Number(scene.duration) - Math.max(2, Number(beats[index].duration))) < 0.05);
+    // A scene is listed as at least 2 seconds, so timing comes from the recording itself when it is reused.
+    const timed = untouched ? scenes.map((scene, index) => ({ ...scene, duration: Number(beats[index].duration) })) : scenes;
+    const audioPath = untouched
+      ? bundle.assets.audio.path
+      : await this.rebuildNarration(productionId, scenes, bundle.assets?.audio?.path, timestamp);
+    if (beats?.length) {
+      // Character stories are put together as they first were: stills zoom, and a short clip holds its last frame.
+      await story().renderVideo(this.videoGenerator, timed.map(scene => ({
+        duration: Number(scene.duration),
+        imagePath: scene.assetType === 'image' ? scene.assetPath : null,
+        videoPath: scene.assetType === 'video' ? scene.assetPath : null
+      })), audioPath, finalPath, {
+        motionEffect: await this.db.getSetting?.('video_motion_effect'), allowSilent: allIntentionalSilence
+      });
+    } else {
+      await this.videoGenerator.renderMediaTimeline(scenes.map(scene => ({
+        type: scene.assetType, path: scene.assetPath, duration: scene.duration
+      })), visualPath);
+      await this.videoGenerator.addAudioToVideo(visualPath, audioPath, finalPath, { allowSilent: allIntentionalSilence });
+      await fs.unlink(visualPath).catch(() => {});
+    }
+    await fs.writeFile(captionsPath, this.buildSRT(timed));
     const stats = await fs.stat(finalPath);
     const previousPath = bundle.assets?.finalVideo?.path || null;
     const containsSyntheticMedia = scenes.some(scene => scene.containsSyntheticMedia);
@@ -592,7 +710,7 @@ class SceneRepairService {
       captions: { path: captionsPath, format: 'srt', language: 'en', autoGenerated: true, sceneAware: true },
       finalVideo: {
         ...(bundle.assets?.finalVideo || {}), path: finalPath, previousPath, fileSize: stats.size,
-        duration: scenes.reduce((sum, scene) => sum + scene.duration, 0), simulated: false,
+        duration: timed.reduce((sum, scene) => sum + scene.duration, 0), simulated: false,
         provider: { actualProvider: 'scene-repair', model: 'mixed-assets', scenes: scenes.length }
       },
       sceneManifest: { count: scenes.length, version: 1, updatedAt: new Date().toISOString() }
@@ -630,6 +748,7 @@ class SceneRepairService {
     const filters = scenes.map((scene, index) => `[${index}:a]aresample=48000,apad,atrim=duration=${Number(scene.duration).toFixed(2)},asetpts=PTS-STARTPTS[a${index}]`);
     filters.push(`${scenes.map((_, index) => `[a${index}]`).join('')}concat=n=${scenes.length}:v=0:a=1[aout]`);
     args.push('-filter_complex', filters.join(';'), '-map', '[aout]', '-c:a', 'aac', outputPath);
+    await fs.mkdir(path.dirname(outputPath), { recursive: true });
     await runFFmpeg(args);
     return outputPath;
   }

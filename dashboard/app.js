@@ -1439,6 +1439,40 @@ function renderShortsStudio(item) {
   </section>`;
 }
 
+function renderAnimationPanel(item, canReview) {
+  const animation = item.animation;
+  if (!animation || (!animation.still && !animation.running && !animation.error)) return '';
+  const demo = ui.state?.system?.demoMode;
+  return `<div class="animation-panel callout">
+    <strong>${animation.running ? 'Making the clips' : animation.still ? `${animation.still} of ${animation.scenes} scenes are still pictures` : 'The clips are made, but the video was not rebuilt'}</strong>
+    <p data-animation-progress>${animation.running
+      ? `${animation.made} of ${animation.total} made. This takes several minutes.`
+      : animation.still ? 'Only the missing clips are made. Your script, voiceover and pictures stay the same.' : 'Press Rebuild final video. This costs nothing.'}</p>
+    ${animation.error && !animation.running ? `<p class="animation-error">Last try: ${escapeHTML(animation.error.slice(0, 220))}</p>` : ''}
+    ${canReview && !animation.running && animation.still ? `<button type="button" class="button secondary small" data-finish-animation="${escapeHTML(item.id)}" data-still="${animation.still}" data-cost="${animation.cost}" ${demo ? 'disabled' : ''}>Finish animation · about $${animation.cost.toFixed(2)}</button>` : ''}
+  </div>`;
+}
+
+// Follows the clips being made, and reloads the review when the new video is ready.
+function watchAnimation(productionId) {
+  clearTimeout(ui.animationTimer);
+  ui.animationTimer = setTimeout(async () => {
+    const form = $('#content-review-form');
+    if (!$('#content-dialog').open || form?.dataset.productionId !== productionId) return;
+    const status = await api(`/api/content/${encodeURIComponent(productionId)}/animation`)
+      .then(response => response.result).catch(() => undefined);
+    if (status === undefined || status?.running) {
+      const progress = form.querySelector('[data-animation-progress]');
+      if (progress && status) progress.textContent = `${status.made} of ${status.total} made. This takes several minutes.`;
+      return watchAnimation(productionId);
+    }
+    await refreshContentDialog(productionId, status?.still
+      ? `${status.still} scenes are still pictures. The reason is shown on the video.`
+      : status?.error ? 'The video was not rebuilt. The reason is shown on the video.'
+        : 'Every scene is animated. Watch the new video before you approve it.');
+  }, 5000);
+}
+
 function renderReviewChecks(checks = []) {
   if (!checks.length) return '<p class="empty-inline">No quality checks recorded.</p>';
   const passed = checks.filter(check => check.passed);
@@ -1517,6 +1551,7 @@ async function openContent(productionId) {
               <video controls preload="metadata" aria-label="Video preview" poster="${escapeHTML(item.assetUrls.thumbnail || '')}" src="${escapeHTML(item.assetUrls.video)}"></video>
               <div class="review-fallback" hidden>Preview unavailable <a download href="${escapeHTML(item.assetUrls.video)}">Download MP4</a></div>
             ` : item.assetUrls.thumbnail ? `<img src="${escapeHTML(item.assetUrls.thumbnail)}" alt="Generated thumbnail">` : '<div class="preview-placeholder">No playable preview was produced.</div>'}</div>
+            ${renderAnimationPanel(item, canReview)}
             ${renderReviewChecks(item.qualityChecks || [])}
             ${item.review_notes ? `<p class="review-notes">${escapeHTML(item.review_notes)}</p>` : ''}
           </div>
@@ -1581,6 +1616,7 @@ async function openContent(productionId) {
       </form>`;
     const form = $('#content-review-form');
     activateReviewTabs(form, lastTab);
+    if (item.animation?.running) watchAnimation(item.id);
     const video = form.querySelector('.preview video');
     video?.addEventListener('error', () => {
       video.controls = false;
@@ -2072,6 +2108,22 @@ document.addEventListener('click', async event => {
       await refreshContentDialog(productionId, enabled ? 'Intentional silence recorded. Rebuild before approval.' : 'Narration is required again.');
     } catch (error) {
       showToast(error.message, 'error');
+    }
+    return;
+  }
+
+  const finishAnimation = event.target.closest('[data-finish-animation]');
+  if (finishAnimation) {
+    const { finishAnimation: productionId, still, cost } = finishAnimation.dataset;
+    if (confirm(`Make ${still} clips for about $${Number(cost).toFixed(2)}? The video is rebuilt when they are ready.`)) {
+      try {
+        finishAnimation.disabled = true;
+        await api(`/api/content/${encodeURIComponent(productionId)}/animation`, { method: 'POST', body: JSON.stringify({ confirmPaid: true }) });
+        await refreshContentDialog(productionId, 'Making the clips. You can leave this window open or come back later.');
+      } catch (error) {
+        finishAnimation.disabled = false;
+        showToast(error.message, 'error');
+      }
     }
     return;
   }

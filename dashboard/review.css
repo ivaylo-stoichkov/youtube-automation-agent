@@ -1,15 +1,14 @@
 /* The preview and each tool own their scroll position. Actions stay with Details. */
 #content-dialog {
   --review-gap: clamp(16px, 2vw, 26px);
-  width: min(1100px, calc(100vw - 36px));
-  height: min(740px, calc(100dvh - 36px));
+  width: min(1700px, calc(100vw - 36px));
+  height: calc(100dvh - 36px);
   max-height: none;
   padding: 0;
   overflow: hidden;
   background: var(--panel);
   overflow-wrap: anywhere;
 }
-#content-dialog:has([data-reschedule-content]) { height: min(790px, calc(100dvh - 36px)); }
 #content-detail, #content-review-form, #review-details:not([hidden]) {
   display: grid;
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);

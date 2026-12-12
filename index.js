@@ -1378,6 +1378,30 @@ class YouTubeAutomationAgent {
       }
     );
 
+    this.app.get('/api/content/:productionId/animation', async (req, res) => {
+      try {
+        if (!this.scenes) return res.status(503).json({ error: 'Scene repair requires completed setup' });
+        const bundle = await this.db.getProductionBundle(req.params.productionId);
+        if (!bundle) return res.status(404).json({ error: 'Content not found' });
+        return res.json({ success: true, result: this.scenes.animationStatus(bundle) });
+      } catch (error) {
+        return res.status(error.status || 400).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.post('/api/content/:productionId/animation', protect, async (req, res) => {
+      try {
+        if (this.demoMode) return res.status(403).json({ success: false, error: 'Generation is disabled in interactive demo mode' });
+        if (!this.scenes) return res.status(503).json({ error: 'Scene repair requires completed setup' });
+        const { productionId } = req.params;
+        const run = await this.scenes.finishAnimation(productionId, req.body || {},
+          () => this.refreshContentReview(productionId, 'Animation changed; watch the video and approve it again'));
+        return res.status(202).json({ success: true, result: { total: run.total } });
+      } catch (error) {
+        return res.status(error.status || 400).json({ success: false, error: error.message, code: error.code });
+      }
+    });
+
     this.app.post('/api/content/:productionId/scenes/rebuild', protect, async (req, res) => {
       try {
         if (!this.scenes) return res.status(503).json({ error: 'Scene repair requires completed setup' });
@@ -2786,6 +2810,7 @@ class YouTubeAutomationAgent {
           captions: clip.captionsPath ? withWs(`/api/content/${bundle.id}/shorts/${clip.id}/asset/captions`) : null
         }
       })),
+      animation: this.scenes?.animationStatus?.(bundle) || null,
       assetUrls: {
         video: bundle.assets?.finalVideo?.path && !bundle.assets?.finalVideo?.simulated ? withWs(`/api/content/${bundle.id}/asset/video`) : null,
         thumbnail: bundle.assets?.thumbnail?.path && !bundle.assets?.thumbnail?.simulated ? withWs(`/api/content/${bundle.id}/asset/thumbnail`) : null,
@@ -2821,6 +2846,11 @@ class YouTubeAutomationAgent {
     if (!bundle) {
       const error = new Error('Content not found');
       error.status = 404;
+      throw error;
+    }
+    if (this.scenes?.animationRuns?.get(productionId)?.running) {
+      const error = new Error('Clips are still being made for this video. Approve it when they are finished.');
+      error.status = 409;
       throw error;
     }
     if (bundle.schedule?.status === 'published') {
