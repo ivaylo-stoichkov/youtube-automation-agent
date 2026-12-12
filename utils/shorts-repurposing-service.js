@@ -130,6 +130,10 @@ class ShortsRepurposingService {
 
   async update(productionId, clipId, input = {}) {
     const clip = await this.requireClip(productionId, clipId);
+    // Privacy and date can still change once a Short is scheduled; the video and its text cannot.
+    if (clip.status === 'scheduled' && Object.keys(input).every(key => ['privacyStatus', 'publishTime'].includes(key))) {
+      return this.updateScheduled(clip, input);
+    }
     if (['approved', 'scheduled', 'uploading', 'published', 'reconciliation_required'].includes(clip.status)) {
       const error = new Error('This Short is locked after approval');
       error.status = 409;
@@ -317,6 +321,42 @@ class ShortsRepurposingService {
       inheritedEvidence: evidence, approvedAt: new Date().toISOString(), scheduleId: schedule.id,
       error: null
     });
+  }
+
+  // Uploads a scheduled Short at once, with the privacy shown on its card.
+  async publishNow(productionId, clipId, input = {}) {
+    if (input.confirmed !== true) throw Object.assign(new Error('Confirm the upload first'), { status: 409 });
+    this.publishingNow ||= new Set();
+    if (this.publishingNow.has(clipId)) throw Object.assign(new Error('This Short is already uploading'), { status: 409 });
+    this.publishingNow.add(clipId);
+    try {
+      const clip = await this.requireClip(productionId, clipId);
+      if (clip.status !== 'scheduled') throw Object.assign(new Error('Only a scheduled Short can be published now'), { status: 409 });
+      const privacyStatus = input.privacyStatus || clip.privacyStatus || 'private';
+      await this.updateScheduled(clip, { privacyStatus });
+      return await this.publishing.publishContent(clip.id, { publishNow: true });
+    } finally {
+      this.publishingNow.delete(clipId);
+    }
+  }
+
+  // The upload reads the schedule entry, so changes are written there as well as on the Short.
+  async updateScheduled(clip, { privacyStatus = clip.privacyStatus || 'private', publishTime }) {
+    if (!['private', 'unlisted', 'public'].includes(privacyStatus)) throw new Error('Short privacy is invalid');
+    const changes = { privacyStatus };
+    if (publishTime !== undefined && new Date(publishTime).getTime() !== new Date(clip.publishTime).getTime()) {
+      const date = new Date(publishTime);
+      if (!(date.getTime() > Date.now())) throw new Error('Choose a future publish time');
+      changes.publishTime = date.toISOString();
+    }
+    const entry = await this.db.getLatestScheduleEntry(clip.id);
+    if (!entry) throw Object.assign(new Error('This Short has no schedule entry'), { status: 409 });
+    entry.metadata = { ...entry.metadata, privacyStatus };
+    if (changes.publishTime) entry.publishTime = changes.publishTime;
+    await this.db.updateScheduleEntry(entry);
+    const updated = await this.db.updateShortClip(clip.id, changes);
+    await this.publishing.loadPublishQueue();
+    return updated;
   }
 
   inheritedEvidence(bundle) {

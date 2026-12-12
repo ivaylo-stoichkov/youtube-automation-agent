@@ -39,6 +39,7 @@ const { LocalizationDubbingService, SUPPORTED_LANGUAGES } = require('./utils/loc
 const { DemoSeedService } = require('./utils/demo-seed-service');
 const aiSettings = require('./utils/ai-settings');
 const spend = require('./utils/spend');
+const thumbnails = require('./utils/thumbnail-service');
 const { draftOf, applyDraft, spokenMinutes } = require('./utils/script-draft');
 const { AIVideoGenerator } = require('./utils/ai-video-generator');
 const { ChannelAssetsService } = require('./utils/channel-assets-service');
@@ -1315,6 +1316,17 @@ class YouTubeAutomationAgent {
       }
     });
 
+    this.app.post('/api/content/:productionId/shorts/:clipId/publish-now', protect, async (req, res) => {
+      try {
+        if (this.demoMode) return res.status(403).json({ error: 'Publishing to YouTube is disabled in interactive demo mode' });
+        if (!this.shorts || !this.agents.publishing) return res.status(503).json({ error: 'Publishing requires completed setup' });
+        const result = await this.shorts.publishNow(req.params.productionId, req.params.clipId, req.body || {});
+        return res.json({ success: true, result });
+      } catch (error) {
+        return res.status(error.status || 400).json({ success: false, error: error.message, code: error.code });
+      }
+    });
+
     this.app.get('/api/content/:productionId/shorts/:clipId/asset/:kind', async (req, res) => {
       try {
         const clip = await this.db.getShortClip(req.params.clipId);
@@ -1450,6 +1462,56 @@ class YouTubeAutomationAgent {
       }
     });
 
+    this.app.post('/api/content/:productionId/thumbnails', protect, async (req, res) => {
+      const { productionId } = req.params;
+      if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode makes no paid requests' });
+      if (req.body?.confirmPaid !== true) return res.status(400).json({ success: false, error: 'Confirm the cost first' });
+      this.makingThumbnails ||= new Set();
+      if (this.makingThumbnails.has(productionId)) {
+        return res.status(409).json({ success: false, error: 'Thumbnails are already being made for this video' });
+      }
+      this.makingThumbnails.add(productionId);
+      try {
+        const bundle = await this.db.getProductionBundle(productionId);
+        if (!bundle) return res.status(404).json({ success: false, error: 'Content not found' });
+        await spend.during(null, () => thumbnails.createOptions({
+          db: this.db,
+          generator: this.agents.production.aiVideoGenerator,
+          dataRoot: this.agents.production.resolveDataRoot(),
+          bundle,
+          text: req.body.text,
+          count: req.body.count === 3 ? 3 : 1
+        }));
+        return res.json({ success: true, result: this.decorateContentBundle(await this.db.getProductionBundle(productionId)) });
+      } catch (error) {
+        return res.status(400).json({ success: false, error: error.message });
+      } finally {
+        this.makingThumbnails.delete(productionId);
+      }
+    });
+
+    this.app.post('/api/content/:productionId/thumbnails/:index/use', protect, async (req, res) => {
+      try {
+        const bundle = await this.db.getProductionBundle(req.params.productionId);
+        if (!bundle) return res.status(404).json({ success: false, error: 'Content not found' });
+        const option = await thumbnails.chooseOption({ db: this.db, bundle, index: Number(req.params.index) });
+        // A video already on YouTube changes only when the operator asked for that.
+        const videoId = bundle.schedule?.youtube_id;
+        const updateYouTube = Boolean(videoId) && req.body?.updateYouTube === true && !this.demoMode;
+        if (updateYouTube) {
+          try {
+            await this.agents.publishing.setThumbnail(videoId, option.path);
+          } catch (error) {
+            throw new Error(`Saved here, but YouTube did not take the thumbnail: ${error.message}`);
+          }
+        }
+        const result = this.decorateContentBundle(await this.db.getProductionBundle(bundle.id));
+        return res.json({ success: true, updatedYouTube: updateYouTube, result });
+      } catch (error) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+    });
+
     this.app.post('/api/content/:productionId/approve', protect, async (req, res) => {
       try {
         const result = await this.approveContent(req.params.productionId, req.body || {});
@@ -1500,7 +1562,9 @@ class YouTubeAutomationAgent {
         const experimentPath = experimentMatch
           ? bundle.editorData?.packagingExperiment?.thumbnailVariants?.[Number(experimentMatch[1])]?.path
           : null;
-        const filePath = allowed[req.params.kind] || experimentPath;
+        const optionMatch = req.params.kind.match(/^thumbnail-option-(\d+)$/);
+        const optionPath = optionMatch ? bundle.assets?.thumbnailOptions?.[Number(optionMatch[1])]?.path : null;
+        const filePath = allowed[req.params.kind] || experimentPath || optionPath;
         if (!filePath) return res.status(404).json({ error: 'Asset not found' });
         const resolved = path.resolve(filePath);
         const dataRoot = path.resolve(__dirname, 'data');
@@ -2815,7 +2879,10 @@ class YouTubeAutomationAgent {
       animation: this.scenes?.animationStatus?.(bundle) || null,
       assetUrls: {
         video: bundle.assets?.finalVideo?.path && !bundle.assets?.finalVideo?.simulated ? withWs(`/api/content/${bundle.id}/asset/video`) : null,
-        thumbnail: bundle.assets?.thumbnail?.path && !bundle.assets?.thumbnail?.simulated ? withWs(`/api/content/${bundle.id}/asset/thumbnail`) : null,
+        thumbnail: bundle.assets?.thumbnail?.path && !bundle.assets?.thumbnail?.simulated ? withWs(`/api/content/${bundle.id}/asset/thumbnail${bundle.assets.thumbnailOptions ? `?v=${encodeURIComponent(path.basename(bundle.assets.thumbnail.path))}` : ''}`) : null,
+        thumbnailOptions: (bundle.assets?.thumbnailOptions || []).map((_option, index) =>
+          withWs(`/api/content/${bundle.id}/asset/thumbnail-option-${index}`)
+        ),
         experimentThumbnails: (experiment?.thumbnailVariants || []).map((_variant, index) =>
           withWs(`/api/content/${bundle.id}/asset/experiment-thumbnail-${index}`)
         ),

@@ -90,6 +90,18 @@ function openRouterError(error) {
   return failure;
 }
 
+const THUMBNAIL_COLOURS = [
+  'Bright yellow words with a black outline, deep blue background, subject lit in warm orange.',
+  'White words with a black outline on a strong red background, with yellow highlights.',
+  'Yellow and white words, dark purple background, vivid green accents on the key object.',
+  'Black words on a solid bright yellow background, with bold red accents.'
+];
+const THUMBNAIL_LAYOUTS = [
+  'Words across the top.',
+  'Close-up of the face on the right, words stacked on the left.',
+  'Subject on the left, the key object huge on the right, words across the top.'
+];
+
 class AIVideoGenerator {
   constructor(credentials, options = {}) {
     this.logger = new Logger('AIVideoGenerator');
@@ -1591,7 +1603,7 @@ class AIVideoGenerator {
     return outputPath;
   }
 
-  async generateThumbnail(script, style = "ethereal", character = null) {
+  async generateThumbnail(script, style = "ethereal", character = null, variant = 0) {
     this.logger.info('Generating custom thumbnail...');
 
     try {
@@ -1599,17 +1611,25 @@ class AIVideoGenerator {
         return await this.simulateThumbnailGeneration(script, style);
       }
 
-      const prompt = character
-        ? [
-          `YouTube thumbnail for "${script.title}".`,
-          `The main character, drawn large with a strong expression${character.image ? ' and matching the attached image exactly' : ''}: ${character.description}`,
-          `Art style: ${style}. Bright, high contrast, one dramatic moment from the story.`,
-          `Unlike the video pictures, this thumbnail does have text. Across the top, very large bold words, spelled exactly: "${script.thumbnailText || script.title}". No other text.`
-        ].join('\n')
-        : `YouTube thumbnail for "${script.title}", ${style} style, eye-catching, high contrast text, professional design, clickable, engaging`;
-      const thumbnailPath = path.join(__dirname, '..', 'uploads', 'thumbnails', `thumbnail_${Date.now()}.png`);
+      // Each new attempt takes the next colour scheme and layout, so they can be compared.
+      const colours = THUMBNAIL_COLOURS[variant % THUMBNAIL_COLOURS.length];
+      const layout = THUMBNAIL_LAYOUTS[variant % THUMBNAIL_LAYOUTS.length];
+      const prompt = [
+        `YouTube thumbnail for "${script.title}".`,
+        character
+          ? `The main character, drawn large with a strong expression${character.image ? ' and matching the attached image exactly' : ''}: ${character.description}`
+          : 'One large main subject with a strong emotion.',
+        `Art style: ${style}. One dramatic moment from the story. ${layout}`,
+        `Very high contrast, saturated colours. ${colours} The subject stands out sharply from a simple, uncluttered background with a bright rim light. No muted, pastel or washed-out colours.`,
+        `Unlike the video pictures, this thumbnail does have text: very large heavy words with a thick outline, readable on a small phone screen, spelled exactly: "${script.thumbnailText || script.title}". No other text. Keep the bottom right corner clear.`
+      ].join('\n');
+      const rawPath = path.join(__dirname, '..', 'uploads', 'thumbnails', `thumbnail_${Date.now()}.png`);
 
-      await this.generateImage(prompt, thumbnailPath, { referenceImage: character?.image });
+      await this.generateImage(prompt, rawPath, { referenceImage: character?.image });
+      // YouTube takes thumbnails up to 2 MB; a 1280x720 JPEG stays well under.
+      const thumbnailPath = rawPath.replace(/\.png$/, '.jpg');
+      await sharp(rawPath).resize(1280, 720, { fit: 'cover' }).jpeg({ quality: 90 }).toFile(thumbnailPath);
+      await fs.unlink(rawPath).catch(() => {});
       const metadata = await sharp(thumbnailPath).metadata();
 
       return {

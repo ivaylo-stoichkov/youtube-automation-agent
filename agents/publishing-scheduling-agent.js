@@ -327,18 +327,20 @@ class PublishingSchedulingAgent {
       throw new Error('video file not found — refusing to upload placeholder');
     }
   }
+  async setThumbnail(videoId, thumbnailPath) {
+    const thumbnailBuffer = await fs.readFile(thumbnailPath);
+    await this.youtube.thumbnails.set({
+      videoId,
+      media: {
+        body: thumbnailBuffer
+      }
+    });
+    this.logger.info(`Thumbnail uploaded for video: ${videoId}`);
+  }
+
   async uploadThumbnail(videoId, thumbnailPath) {
     try {
-      const thumbnailBuffer = await fs.readFile(thumbnailPath);
-      
-      await this.youtube.thumbnails.set({
-        videoId: videoId,
-        media: {
-          body: thumbnailBuffer
-        }
-      });
-      
-      this.logger.info(`Thumbnail uploaded for video: ${videoId}`);
+      await this.setThumbnail(videoId, thumbnailPath);
     } catch (error) {
       this.logger.error(`Failed to upload thumbnail: ${error.message}`);
     }

@@ -208,7 +208,8 @@ function buildKineticASS(scenes, totalDuration, options = {}) {
   const header = [
     '[Script Info]',
     'ScriptType: v4.00+',
-    'WrapStyle: 2',
+    // 0 wraps a long line into balanced rows; without it the ends fall off a vertical frame.
+    'WrapStyle: 0',
     'ScaledBorderAndShadow: yes',
     `PlayResX: ${width}`,
     `PlayResY: ${height}`,

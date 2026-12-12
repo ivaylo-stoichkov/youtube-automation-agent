@@ -1427,12 +1427,13 @@ function renderShortsStudio(item) {
               { id: 'clean-bottom', name: 'Clean Editorial' },
               { id: 'classic-srt', name: 'Classic SRT' }
             ]).map(style => `<option value="${escapeHTML(style.id)}" ${(clip.captionStyle || 'kinetic-pop') === style.id ? 'selected' : ''}>${escapeHTML(style.name)}</option>`).join('')}</select></label>
-            <label><span>Publish time</span><input data-short-field="publishTime" type="datetime-local" value="${toLocalInput(clip.publishTime)}" ${locked ? 'disabled' : ''}></label>
-            <label><span>Privacy</span><select data-short-field="privacyStatus" ${locked ? 'disabled' : ''}><option value="private" ${clip.privacyStatus === 'private' ? 'selected' : ''}>Private</option><option value="unlisted" ${clip.privacyStatus === 'unlisted' ? 'selected' : ''}>Unlisted</option><option value="public" ${clip.privacyStatus === 'public' ? 'selected' : ''}>Public</option></select></label>
+            <label><span>Publish time</span><input data-short-field="publishTime" type="datetime-local" value="${toLocalInput(clip.publishTime)}" ${locked && clip.status !== 'scheduled' ? 'disabled' : ''}></label>
+            <label><span>Privacy</span><select data-short-field="privacyStatus" ${locked && clip.status !== 'scheduled' ? 'disabled' : ''}><option value="private" ${clip.privacyStatus === 'private' ? 'selected' : ''}>Private</option><option value="unlisted" ${clip.privacyStatus === 'unlisted' ? 'selected' : ''}>Unlisted</option><option value="public" ${clip.privacyStatus === 'public' ? 'selected' : ''}>Public</option></select></label>
           </div>
           <p class="short-rationale">${escapeHTML(clip.rationale || '')}${clip.error ? `<br><span class="danger-text">${escapeHTML(clip.error)}</span>` : ''}</p>
           ${clip.youtubeUrl ? `<a class="source-link" href="${escapeHTML(clip.youtubeUrl)}" target="_blank" rel="noopener">Open published Short ↗</a>` : ''}
           ${!locked ? `<div class="short-actions"><button type="button" class="text-button" data-short-save>Save draft</button><button type="button" class="button secondary small" data-short-render>${rendered ? 'Render again' : 'Render 9:16'}</button><button type="button" class="button primary small" data-short-approve ${!parentApproved || clip.status !== 'rendered' ? 'disabled' : ''} title="${!parentApproved ? 'Approve the source production first' : clip.status !== 'rendered' ? 'Render this Short first' : 'Confirm and schedule this Short'}">Approve &amp; schedule</button></div>` : ''}
+          ${clip.status === 'scheduled' ? `<div class="short-actions"><button type="button" class="button secondary small" data-short-privacy-save ${ui.state?.system?.demoMode ? 'disabled' : ''}>Save</button><button type="button" class="button primary small" data-short-publish-now ${ui.state?.system?.demoMode ? 'disabled' : ''}>Publish now</button></div>` : ''}
         </div>
       </article>`;
     }).join('')}</div>` : '<p class="empty-inline">No Short drafts yet. Create three candidates from the current scene timeline without calling a paid provider.</p>'}
@@ -1559,6 +1560,7 @@ async function openContent(productionId) {
             <label><span>Title</span><input name="title" maxlength="100" value="${escapeHTML(title)}" required></label>
             <label><span>Description</span><textarea name="description" rows="4">${escapeHTML(description)}</textarea></label>
             <label><span>Tags</span><input name="tags" value="${escapeHTML(tags.join(', '))}"></label>
+            ${experiment ? '' : renderThumbnailPanel(item)}
             ${experiment ? `<section class="experiment-panel">
               <div><p class="eyebrow">APPROVED LEARNING EXPERIMENT</p><strong>${escapeHTML(experiment.hypothesis)}</strong><p>Choose the packaging to ship. Nothing changes on YouTube until this content is approved and published.</p></div>
               <label><span>Title variant</span><select name="selectedTitleVariant">${experiment.titleVariants.map((variant, index) => `<option value="${index}" data-title="${escapeHTML(variant.title)}" ${index === selectedTitleVariant ? 'selected' : ''}>${escapeHTML(variant.label)} — ${escapeHTML(variant.title)}</option>`).join('')}</select></label>
@@ -1639,7 +1641,7 @@ async function openContent(productionId) {
       ui.lastReceipt = null;
       ui.lastExportPack = null;
     }
-    if (!canReview) form.querySelectorAll('#review-details input, #review-details select, #review-details textarea').forEach(input => { input.disabled = true; });
+    if (!canReview) form.querySelectorAll('#review-details input:not([data-thumbnail-words]), #review-details select, #review-details textarea').forEach(input => { input.disabled = true; });
     dialog.setAttribute('aria-labelledby', 'review-title');
     dialog.onclose = () => dialog.querySelectorAll('video').forEach(video => video.pause());
     if (!dialog.open) dialog.showModal();
@@ -1648,6 +1650,44 @@ async function openContent(productionId) {
   } finally {
     $('#loading').classList.remove('active');
   }
+}
+
+function renderThumbnailPanel(item) {
+  const demo = ui.state?.system?.demoMode;
+  const options = item.assets?.thumbnailOptions || [];
+  const current = item.assets?.thumbnail?.path;
+  const words = options.at(-1)?.words || item.script?.thumbnailText || item.editorData?.title || item.script?.title || '';
+  const onYouTube = Boolean(item.schedule?.youtube_id);
+  const id = escapeHTML(item.id);
+  return `<section class="experiment-panel thumbnail-panel" data-thumbnail-panel>
+    <div><p class="eyebrow">THUMBNAIL</p><p>Make new ones in high-contrast colours, then pick the one to use. About $0.07 each.</p></div>
+    <label><span>Words on the picture</span><input data-thumbnail-words maxlength="60" value="${escapeHTML(words)}"></label>
+    <div class="form-actions">
+      <button type="button" class="button secondary small" data-make-thumbnails="${id}" data-count="1" ${demo ? 'disabled' : ''}>Make 1 new</button>
+      <button type="button" class="button secondary small" data-make-thumbnails="${id}" data-count="3" ${demo ? 'disabled' : ''}>Make 3 new</button>
+    </div>
+    ${options.length ? `<div class="experiment-thumbnails">${options.map((option, index) => {
+      const url = escapeHTML(item.assetUrls.thumbnailOptions?.[index] || '');
+      return `<figure class="experiment-thumb thumbnail-option ${option.path === current ? 'selected' : ''}">
+        <a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="Thumbnail ${index + 1}"></a>
+        <div class="form-actions">
+          ${option.path === current ? '<strong>In use</strong>' : `<button type="button" class="button primary small" data-use-thumbnail="${id}" data-index="${index}" data-on-youtube="${onYouTube}">Use this</button>`}
+          <a class="button ghost small" href="${url}" download="thumbnail-${index + 1}.jpg">Download</a>
+        </div>
+      </figure>`;
+    }).join('')}</div>` : ''}
+  </section>`;
+}
+
+// Only the thumbnail parts are redrawn, so unsaved edits in the window stay.
+function showThumbnails(item) {
+  const panel = $('#content-review-form [data-thumbnail-panel]');
+  if (!panel) return;
+  panel.outerHTML = renderThumbnailPanel(item);
+  const video = $('#content-review-form .preview video');
+  if (video) video.poster = item.assetUrls.thumbnail || '';
+  const image = $('#content-review-form .preview img');
+  if (image) image.src = item.assetUrls.thumbnail || '';
 }
 
 function toLocalInput(value) {
@@ -1998,6 +2038,36 @@ document.addEventListener('click', async event => {
     return;
   }
 
+  const privacySave = event.target.closest('[data-short-privacy-save]');
+  if (privacySave) {
+    const card = privacySave.closest('[data-short-card]');
+    const productionId = $('#content-review-form')?.dataset.productionId;
+    const { privacyStatus, publishTime } = shortFormData(card);
+    if (!publishTime) return showToast('Choose a publish time first.', 'error');
+    try {
+      await mutate(`/api/content/${encodeURIComponent(productionId)}/shorts/${encodeURIComponent(card.dataset.shortCard)}`, 'PATCH', { privacyStatus, publishTime }, `Saved. Uploads ${new Date(publishTime).toLocaleString()} as ${privacyStatus}.`);
+      await refreshContentDialog(productionId);
+    } catch (_error) { /* toast already shown */ }
+    return;
+  }
+
+  const shortPublish = event.target.closest('[data-short-publish-now]');
+  if (shortPublish) {
+    const card = shortPublish.closest('[data-short-card]');
+    const productionId = $('#content-review-form')?.dataset.productionId;
+    const clipId = card?.dataset.shortCard;
+    const { privacyStatus } = shortFormData(card);
+    if (!productionId || !clipId || !confirm(`Upload this Short to YouTube now as ${privacyStatus}?`)) return;
+    shortPublish.disabled = true;
+    try {
+      await mutate(`/api/content/${encodeURIComponent(productionId)}/shorts/${encodeURIComponent(clipId)}/publish-now`, 'POST', { confirmed: true, privacyStatus }, 'Short uploaded to YouTube.');
+      await refreshContentDialog(productionId);
+    } catch (_error) {
+      shortPublish.disabled = false;
+    }
+    return;
+  }
+
   const shortAction = event.target.closest('[data-short-save], [data-short-render], [data-short-approve]');
   if (shortAction) {
     const card = shortAction.closest('[data-short-card]');
@@ -2107,6 +2177,45 @@ document.addEventListener('click', async event => {
       });
       await refreshContentDialog(productionId, enabled ? 'Intentional silence recorded. Rebuild before approval.' : 'Narration is required again.');
     } catch (error) {
+      showToast(error.message, 'error');
+    }
+    return;
+  }
+
+  const makeThumbnails = event.target.closest('[data-make-thumbnails]');
+  if (makeThumbnails) {
+    const productionId = makeThumbnails.dataset.makeThumbnails;
+    const count = Number(makeThumbnails.dataset.count);
+    const text = $('#content-review-form [data-thumbnail-words]').value;
+    if (confirm(`Make ${count} new thumbnail${count > 1 ? 's' : ''} for about $${(count * 0.07).toFixed(2)}?`)) {
+      const buttons = document.querySelectorAll('[data-make-thumbnails]');
+      buttons.forEach(button => { button.disabled = true; });
+      makeThumbnails.textContent = 'Making… about a minute';
+      try {
+        const { result } = await api(`/api/content/${encodeURIComponent(productionId)}/thumbnails`, { method: 'POST', body: JSON.stringify({ confirmPaid: true, count, text }) });
+        showThumbnails(result);
+        showToast('New thumbnails are ready. Press Use this on the one you want.');
+      } catch (error) {
+        showToast(error.message, 'error');
+        // Some may have been made before the failure.
+        const result = await api(`/api/content/${encodeURIComponent(productionId)}`).then(response => response.result || response).catch(() => null);
+        if (result) showThumbnails(result);
+      }
+    }
+    return;
+  }
+
+  const useThumbnail = event.target.closest('[data-use-thumbnail]');
+  if (useThumbnail) {
+    const { useThumbnail: productionId, index, onYoutube } = useThumbnail.dataset;
+    const updateYouTube = onYoutube === 'true' && confirm('This video is already on YouTube. Change its thumbnail there too?\n\nOK changes it on YouTube. Cancel changes it only in this app.');
+    try {
+      useThumbnail.disabled = true;
+      const response = await api(`/api/content/${encodeURIComponent(productionId)}/thumbnails/${index}/use`, { method: 'POST', body: JSON.stringify({ updateYouTube }) });
+      showThumbnails(response.result);
+      showToast(response.updatedYouTube ? 'Thumbnail changed here and on YouTube.' : 'Thumbnail chosen.');
+    } catch (error) {
+      useThumbnail.disabled = false;
       showToast(error.message, 'error');
     }
     return;
