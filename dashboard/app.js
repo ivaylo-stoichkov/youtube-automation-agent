@@ -1799,9 +1799,7 @@ document.addEventListener('click', async event => {
   }
 
   const idea = event.target.closest('[data-generate-idea]');
-  if (idea) {
-    await mutate(`/api/ideas/${encodeURIComponent(idea.dataset.generateIdea)}/generate`, 'POST', { length: 'medium' }, 'Idea queued for generation.').catch(() => {});
-  }
+  if (idea) openIdea(idea.dataset.generateIdea);
 
   const resume = event.target.closest('[data-resume-job]');
   if (resume) {
@@ -2229,7 +2227,7 @@ $('#generate-button').addEventListener('click', () => {
     form.elements.style.value = style;
   }
   if (!form.dataset.dirty && settings.default_video_length) {
-    form.elements.length.value = settings.default_video_length;
+    form.elements.namedItem('length').value = settings.default_video_length;
   }
   if (!form.dataset.dirty) form.elements.videoType.value = settings.default_video_type || 'still';
   if (!form.dataset.dirty && settings.default_caption_style) {
@@ -2239,6 +2237,27 @@ $('#generate-button').addEventListener('click', () => {
     form.elements.motionEffect.value = settings.video_motion_effect;
   }
   $('#generate-dialog').showModal();
+});
+// An idea goes through Create video, so it gets the same script and voiceover checks.
+function openIdea(ideaId) {
+  const idea = ui.state.ideas.find(item => item.id === ideaId);
+  if (!idea) return;
+  const form = $('#generate-form');
+  form.reset();
+  form.elements.recipeId.value = '';
+  renderRecipePicker(ui.state.recipes || []);
+  ui.ingestedContext = null;
+  $('#ingest-preview')?.classList.add('hidden');
+  form.elements.topic.value = idea.topic;
+  // Replaced by the channel's own format, when it has one, as the dialog opens.
+  form.elements.style.value = idea.style;
+  form.dataset.ideaId = idea.id;
+  $('#generate-button').click();
+}
+// Closing without writing must not leave the idea's topic behind for the next video.
+$('#generate-dialog').addEventListener('close', () => {
+  const form = $('#generate-form');
+  if (form.dataset.ideaId) form.reset();
 });
 $('#add-idea-button').addEventListener('click', () => $('#idea-dialog').showModal());
 $('#calendar-days').addEventListener('click', event => {
@@ -2317,7 +2336,7 @@ function strategyFormData(status = ui.state?.channelStrategy?.status || 'draft')
 // Server refreshes can arrive between keystrokes, including while another field has focus.
 for (const form of $$('#profile-form, #strategy-form, #generate-form, #idea-form')) {
   form.addEventListener('input', () => { form.dataset.dirty = 'true'; });
-  form.addEventListener('reset', () => { delete form.dataset.dirty; });
+  form.addEventListener('reset', () => { delete form.dataset.dirty; delete form.dataset.ideaId; });
 }
 
 $('#strategy-form').addEventListener('submit', async event => {
@@ -2369,8 +2388,10 @@ $('#generate-form').addEventListener('submit', async event => {
     recipeId: values.recipeId || undefined,
     ...(ui.ingestedContext ? { strategyContext: ui.ingestedContext } : {})
   };
+  const { ideaId } = event.currentTarget.dataset;
   try {
     const started = await mutate('/generate', 'POST', payload, 'Writing the script…');
+    if (ideaId) await mutate(`/api/ideas/${encodeURIComponent(ideaId)}`, 'PATCH', { status: 'generated' }, 'Writing the script…').catch(() => {});
     window.watchDraft(started.result.id);
     location.hash = 'overview';
     $('#generate-dialog').close();
@@ -2677,7 +2698,7 @@ document.addEventListener('click', async event => {
       form.elements.recipeId.value = recipe.id;
       if (!form.elements.topic.value.trim()) form.elements.topic.value = recipe.suggestedTopics[0] || '';
       form.elements.style.value = recipe.style;
-      form.elements.length.value = recipe.length;
+      form.elements.namedItem('length').value = recipe.length;
       if (form.elements.captionStyle) form.elements.captionStyle.value = recipe.captionStyle;
       if (form.elements.motionEffect) form.elements.motionEffect.value = recipe.motionEffect;
       renderRecipePicker(ui.state?.recipes || []);
