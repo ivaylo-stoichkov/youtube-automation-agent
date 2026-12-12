@@ -506,15 +506,15 @@ class AIVideoGenerator {
     }
   }
 
-  async generateImage(prompt, imagePath) {
+  async generateImage(prompt, imagePath, options = {}) {
     await fs.mkdir(path.dirname(imagePath), { recursive: true });
 
     const providers = [];
     if (this.openai) {
-      providers.push({ name: 'OpenAI', model: this.openaiImageModel(), run: () => this.generateOpenAIImage(prompt, imagePath) });
+      providers.push({ name: 'OpenAI', model: this.openaiImageModel(), run: () => this.generateOpenAIImage(prompt, imagePath, options) });
     }
     if (this.gemini) {
-      providers.push({ name: 'Gemini', model: this.geminiImageModel(), run: () => this.generateGeminiImage(prompt, imagePath) });
+      providers.push({ name: 'Gemini', model: this.geminiImageModel(), run: () => this.generateGeminiImage(prompt, imagePath, options) });
     }
     if (!providers.length) {
       throw new Error('No image generation provider configured');
@@ -548,12 +548,12 @@ class AIVideoGenerator {
     return process.env.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-image';
   }
 
-  async generateOpenAIImage(prompt, imagePath) {
+  async generateOpenAIImage(prompt, imagePath, options = {}) {
     const response = await this.openai.images.generate({
       model: this.openaiImageModel(),
       prompt: prompt,
       n: 1,
-      size: "1536x1024",
+      size: options.aspectRatio === '1:1' ? '1024x1024' : '1536x1024',
       quality: "high",
     });
 
@@ -567,7 +567,7 @@ class AIVideoGenerator {
     return imagePath;
   }
 
-  async generateGeminiImage(prompt, imagePath) {
+  async generateGeminiImage(prompt, imagePath, options = {}) {
     const model = this.geminiImageModel();
 
     const response = await this.gemini.models.generateContent({
@@ -576,8 +576,8 @@ class AIVideoGenerator {
       config: {
         responseModalities: ['IMAGE'],
         imageConfig: {
-          aspectRatio: '16:9',
-          imageSize: '1K'
+          aspectRatio: options.aspectRatio || '16:9',
+          imageSize: options.imageSize || '1K'
         }
       }
     });

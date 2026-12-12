@@ -1058,7 +1058,8 @@ const viewDescriptions = {
   analytics: 'Track results, viewer retention and experiments.',
   engagement: 'Review comments, replies and audience requests.',
   readiness: 'Check providers and publishing requirements before a run.',
-  settings: 'Set your brand voice, approval rules and production defaults.'
+  settings: 'Set your brand voice, approval rules and production defaults.',
+  assets: 'Make the pictures and text for your YouTube channel page.'
 };
 
 function renderViewContext() {

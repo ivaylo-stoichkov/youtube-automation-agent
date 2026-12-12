@@ -928,3 +928,17 @@ kbd { font-family: var(--font-sans); border: 1px solid var(--line-strong); paddi
   .topbar .icon-button, .kbd-trigger, #generate-button { width: 33px; }
   h1 { font-size: 18px; }
 }
+
+.asset-notes { display: block; margin: 14px 0 18px; }
+.asset-notes input { width: 100%; }
+.asset-art { display: grid; gap: 18px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.asset-slot { display: grid; gap: 10px; align-content: start; }
+.asset-slot.banner { grid-column: 1 / -1; }
+.asset-slot h3 { font-size: 14px; }
+.asset-slot canvas, .asset-slot .empty { width: 100%; border-radius: var(--radius); }
+.asset-slot canvas { height: auto; border: 1px solid var(--line); }
+.asset-slot:not(.banner) canvas, .asset-slot:not(.banner) .empty { max-width: 220px; }
+.asset-slot.avatar canvas { border-radius: 50%; }
+.asset-slot .form-actions { flex-wrap: wrap; }
+.asset-about { margin-top: 18px; display: grid; gap: 14px; max-width: none; }
+@media (max-width: 720px) { .asset-art { grid-template-columns: 1fr; } }

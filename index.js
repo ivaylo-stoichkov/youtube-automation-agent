@@ -38,6 +38,7 @@ const { OpportunityRadarService } = require('./utils/opportunity-radar-service')
 const { LocalizationDubbingService, SUPPORTED_LANGUAGES } = require('./utils/localization-dubbing-service');
 const { DemoSeedService } = require('./utils/demo-seed-service');
 const { AIVideoGenerator } = require('./utils/ai-video-generator');
+const { ChannelAssetsService } = require('./utils/channel-assets-service');
 const { formatPronunciationLexicon } = require('./utils/audio-mastering-service');
 const { SSEHub } = require('./utils/sse-hub');
 const { deleteProduction } = require('./utils/production-delete');
@@ -797,6 +798,90 @@ class YouTubeAutomationAgent {
     });
 
     this.setupOperatorAPI();
+    this.setupChannelAssetsAPI();
+  }
+
+  setupChannelAssetsAPI() {
+    const protect = this.requireAPIKey();
+    const service = () => {
+      // The demo must never read or change a real channel's files.
+      const dataDir = this.demoMode && this.demoAssetsDir
+        ? this.demoAssetsDir
+        : this._currentContext().paths?.dataDir || this.dataRoot;
+      return new ChannelAssetsService(this.db, path.join(dataDir, 'channel-assets'));
+    };
+    const textService = () => this.agents?.seoOptimizer?.aiText || this.agents?.strategy?.aiText;
+    const sendError = (res, error) => res.status(error.status || 500).json({ success: false, error: error.message });
+    const demoRefusal = res => res.status(403).json({ success: false, error: 'Generation is disabled in interactive demo mode' });
+
+    this.app.get('/api/channel-assets', async (_req, res) => {
+      try {
+        const assets = service();
+        const profile = await this.db.getChannelProfile();
+        return res.json({
+          workspaceId: this.currentWorkspaceId(),
+          channelName: profile?.channel_name || '',
+          art: await assets.listArt(),
+          ...await assets.getAbout()
+        });
+      } catch (error) {
+        return sendError(res, error);
+      }
+    });
+
+    this.app.get('/api/channel-assets/art/:id/image', async (req, res) => {
+      try {
+        const file = path.resolve(service().artPath(req.params.id));
+        await fs.access(file);
+        return res.sendFile(file);
+      } catch (_error) {
+        return res.status(404).json({ error: 'Picture not found' });
+      }
+    });
+
+    this.app.post('/api/channel-assets/art', protect, async (req, res) => {
+      try {
+        if (this.demoMode) return demoRefusal(res);
+        const generator = this.agents?.production?.aiVideoGenerator
+          || new AIVideoGenerator(this.credentials?.credentials || {}, { db: this.db });
+        if (!generator.openai && !generator.gemini) {
+          return res.status(503).json({ success: false, error: 'Add a Gemini or OpenAI key to make pictures' });
+        }
+        return res.status(201).json({ success: true, result: await service().generateArt(generator, req.body?.kind, req.body?.notes) });
+      } catch (error) {
+        return sendError(res, error);
+      }
+    });
+
+    this.app.delete('/api/channel-assets/art/:id', protect, async (req, res) => {
+      try {
+        await service().deleteArt(req.params.id);
+        return res.json({ success: true });
+      } catch (error) {
+        return sendError(res, error);
+      }
+    });
+
+    this.app.put('/api/channel-assets/about', protect, async (req, res) => {
+      try {
+        return res.json({ success: true, result: await service().saveAbout(req.body || {}) });
+      } catch (error) {
+        return sendError(res, error);
+      }
+    });
+
+    this.app.post('/api/channel-assets/about', protect, async (req, res) => {
+      try {
+        if (this.demoMode) return demoRefusal(res);
+        const writer = textService();
+        if (!writer?.isAvailable()) {
+          return res.status(503).json({ success: false, error: 'Add an AI text provider to write this' });
+        }
+        return res.json({ success: true, result: await service().writeAbout(writer, req.body?.field, req.body?.notes) });
+      } catch (error) {
+        return sendError(res, error);
+      }
+    });
   }
 
   setupOperatorAPI() {

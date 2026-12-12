@@ -38,6 +38,7 @@ class SystemTest {
       { name: 'Narration Reliability and Recovery', test: () => this.testNarrationReliability() },
       { name: 'Shorts Repurposing Studio', test: () => this.testShortsRepurposingStudio() },
       { name: 'Research and Provenance Desk', test: () => this.testProvenanceDesk() },
+      { name: 'Channel Assets', test: () => this.testChannelAssets() },
       { name: 'DarkzSEO Discoverability Preflight', test: () => this.testDiscoverabilityPreflight() },
       { name: 'Open Issue Regressions', test: () => this.testOpenIssueRegressions() },
       { name: 'Reported Issue Fixes (#63, #65, #66)', test: () => this.testReportedIssueFixes() },
@@ -1623,6 +1624,59 @@ class SystemTest {
       await fs.rm(directory, { recursive: true, force: true });
     }
     this.logger.info('Shorts Repurposing Studio test completed successfully');
+  }
+
+  async testChannelAssets() {
+    const fs = require('fs').promises;
+    const os = require('os');
+    const sharp = require('sharp');
+    const { ChannelAssetsService } = require('./utils/channel-assets-service');
+
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'yaa-assets-'));
+    const settings = new Map();
+    const db = {
+      getChannelProfile: async () => ({ channel_name: 'Test Channel' }),
+      getSetting: async key => settings.get(key) ?? null,
+      setSetting: async (key, value) => settings.set(key, value)
+    };
+    const generator = {
+      generateImage: async (_prompt, imagePath) => sharp({
+        create: { width: 320, height: 180, channels: 3, background: '#f80' }
+      }).png().toFile(imagePath)
+    };
+
+    try {
+      const service = new ChannelAssetsService(db, directory);
+      const sizes = { avatar: [800, 800], banner: [2560, 1440], watermark: [150, 150] };
+      for (const [kind, [width, height]] of Object.entries(sizes)) {
+        const { id } = await service.generateArt(generator, kind);
+        const metadata = await sharp(await fs.readFile(service.artPath(id))).metadata();
+        if (metadata.width !== width || metadata.height !== height) {
+          throw new Error(`${kind} was saved as ${metadata.width}x${metadata.height}`);
+        }
+      }
+      const art = await service.listArt();
+      if (art.length !== 3 || (await fs.readdir(directory)).length !== 3) {
+        throw new Error('Channel art was not listed, or a temporary file was left behind');
+      }
+      await service.deleteArt(art[0].id);
+      if ((await service.listArt()).length !== 2) throw new Error('Channel art was not deleted');
+      let refused = false;
+      try { service.artPath('../../package'); } catch (_error) { refused = true; }
+      if (!refused) throw new Error('A path outside the asset folder was accepted');
+
+      const writer = { generateText: async () => '1. storytime, #Storytime\n- bedtime stories' };
+      const about = await service.writeAbout(writer, 'keywords');
+      if (about.keywords !== 'storytime, bedtime stories') {
+        throw new Error(`Keywords were not tidied: ${about.keywords}`);
+      }
+      const long = await service.saveAbout({ description: 'x'.repeat(1200) });
+      if (long.description.length !== 1000 || long.keywords !== about.keywords) {
+        throw new Error('The description limit was not applied on its own');
+      }
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
   }
 
   async testProvenanceDesk() {
