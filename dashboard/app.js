@@ -1599,7 +1599,7 @@ async function openContent(productionId) {
             <button type="button" class="button ghost" data-retry-content="${escapeHTML(item.id)}" ${demo ? 'disabled' : ''}>Regenerate</button>
             <button type="button" class="button secondary" data-save-content="${escapeHTML(item.id)}">Save draft</button>
             ${item.schedule ? '' : `<button type="button" class="button primary" data-approve-content="${escapeHTML(item.id)}" ${demo ? 'disabled' : ''}>Approve &amp; schedule</button>`}
-          ` : `<a class="button secondary" href="${escapeHTML(item.schedule?.youtube_url || '#')}" target="_blank" rel="noopener">Open on YouTube</a>`}
+          ` : `${item.schedule?.youtube_id ? `<button type="button" class="button primary" data-update-youtube="${escapeHTML(item.id)}" ${demo ? 'disabled' : ''}>Update on YouTube</button>` : ''}<a class="button secondary" href="${escapeHTML(item.schedule?.youtube_url || '#')}" target="_blank" rel="noopener">Open on YouTube</a>`}
         </footer>`;
 
     const sections = [
