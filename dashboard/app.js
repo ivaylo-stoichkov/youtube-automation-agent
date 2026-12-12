@@ -1207,6 +1207,35 @@ async function switchWorkspace(nextId) {
   }
 }
 
+// A click on the dimmed area around a dialog closes it.
+function outsideDialog(event) {
+  if (event.target.tagName !== 'DIALOG') return false;
+  const box = event.target.getBoundingClientRect();
+  return event.clientX < box.left || event.clientX > box.right
+    || event.clientY < box.top || event.clientY > box.bottom;
+}
+
+function hasUnsavedEdits(dialog) {
+  return Array.from(dialog.querySelectorAll('input, textarea, select')).some(field => {
+    if (field.tagName === 'SELECT') {
+      const initial = Array.from(field.options).findIndex(option => option.defaultSelected);
+      return field.selectedIndex !== Math.max(initial, 0);
+    }
+    if (field.type === 'checkbox' || field.type === 'radio') return field.checked !== field.defaultChecked;
+    return field.value !== field.defaultValue;
+  });
+}
+
+// Selecting text and releasing outside the dialog must not close it.
+let pressedOutside = false;
+document.addEventListener('pointerdown', event => { pressedOutside = outsideDialog(event); });
+document.addEventListener('click', event => {
+  if (!pressedOutside || !outsideDialog(event)) return;
+  const dialog = event.target;
+  if (dialog.id === 'content-dialog' && hasUnsavedEdits(dialog) && !confirm('Close and discard unsaved changes?')) return;
+  dialog.close();
+});
+
 function selectOptions(options, selected) {
   return options.map(([value, label]) =>
     `<option value="${escapeHTML(value)}" ${value === selected ? 'selected' : ''}>${escapeHTML(label)}</option>`
