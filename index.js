@@ -1058,8 +1058,8 @@ class YouTubeAutomationAgent {
         if (description.length > 1000) return res.status(400).json({ success: false, error: 'YouTube allows 1,000 characters in the channel description' });
         if (keywords.length > 500) return res.status(400).json({ success: false, error: 'YouTube allows 500 characters of channel keywords' });
         await service().saveAbout({ description, keywords });
-        await this.agents.publishing.setChannelAbout({ description, keywords });
-        return res.json({ success: true });
+        const onYouTube = await this.agents.publishing.setChannelAbout({ description, keywords });
+        return res.json({ success: true, channelTitle: onYouTube.title });
       } catch (error) {
         return res.status(error.status || 400).json({ success: false, error: error.message });
       }

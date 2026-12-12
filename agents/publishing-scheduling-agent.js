@@ -365,7 +365,15 @@ class PublishingSchedulingAgent {
     if (description !== undefined) channel.brandingSettings.channel.description = description;
     if (keywords !== undefined) channel.brandingSettings.channel.keywords = PublishingSchedulingAgent.formatChannelKeywords(keywords);
     await this.saveBranding(channel);
-    this.logger.info('Channel description and keywords changed on YouTube');
+    // Read it back, so a change YouTube quietly ignored is reported instead of assumed.
+    const after = (await this.getOwnChannel()).brandingSettings.channel;
+    const norm = text => String(text || '').replace(/\s+/g, ' ').trim();
+    const result = { title: after.title || '', description: after.description || '', keywords: after.keywords || '' };
+    if (description !== undefined && norm(result.description) !== norm(description)) {
+      throw new Error(`YouTube accepted the request but still holds the old description for "${result.title}". It starts: "${norm(result.description).slice(0, 80)}"`);
+    }
+    this.logger.info(`Channel description and keywords changed on YouTube (${result.title})`);
+    return result;
   }
 
   async setChannelBanner(buffer, mimeType = 'image/jpeg') {

@@ -125,7 +125,8 @@ function assetSlot(kind) {
 }
 
 function renderAssetArt() {
-  $('#asset-art').innerHTML = Object.keys(ASSET_ART).map(assetSlot).join('');
+  // Profile picture and watermark share the left half; the banner takes the right half.
+  $('#asset-art').innerHTML = `<div class="asset-pair">${assetSlot('avatar')}${assetSlot('watermark')}</div>${assetSlot('banner')}`;
   for (const kind of Object.keys(ASSET_ART)) {
     paintAsset(kind).catch(error => showToast(error.message, 'error'));
   }
@@ -184,8 +185,8 @@ async function putAboutOnYouTube(button) {
   button.disabled = true;
   button.textContent = 'Updating…';
   try {
-    await api('/api/channel-assets/youtube', { method: 'POST', body: JSON.stringify({ description, keywords, confirmed: true }) });
-    showToast('Channel description and keywords updated on YouTube.');
+    const sent = await api('/api/channel-assets/youtube', { method: 'POST', body: JSON.stringify({ description, keywords, confirmed: true }) });
+    showToast(`Updated on YouTube for the channel "${sent.channelTitle || 'your channel'}". It can take a few minutes to show.`);
   } catch (error) {
     showToast(error.message, 'error');
   } finally {
