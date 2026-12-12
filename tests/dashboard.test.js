@@ -110,6 +110,7 @@ test('Creator dashboard in an isolated workspace', async t => {
       await page.route('**/api/workspaces/ai-workflow-lab/select', route => route.fulfill({ json: { success: true } }));
       await page.selectOption('#workspace-switcher', 'ai-workflow-lab');
       await page.click('.ask-dialog button:has-text("Cancel")');
+      await page.waitForFunction(() => !document.querySelector('.ask-dialog') && document.querySelector('#workspace-switcher').value === 'default');
       assert.equal(await page.inputValue('#workspace-switcher'), 'default');
       const reload = page.waitForEvent('domcontentloaded');
       await page.selectOption('#workspace-switcher', 'ai-workflow-lab');

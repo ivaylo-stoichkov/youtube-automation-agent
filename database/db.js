@@ -1686,6 +1686,14 @@ class Database {
     return this.getAllRows("SELECT * FROM content_ideas WHERE status != 'archived' ORDER BY COALESCE(scheduled_for, '9999-12-31'), created_at DESC");
   }
 
+  async deleteOperatorRun(id) {
+    const run = await this.getRow('SELECT id, status FROM operator_runs WHERE id = ?', [id]);
+    if (!run) return 'missing';
+    if (['queued', 'running', 'cancelling'].includes(run.status)) return 'active';
+    await this.executeQuery('DELETE FROM operator_runs WHERE id = ?', [id]);
+    return 'deleted';
+  }
+
   async deleteContentIdea(id) {
     const current = await this.getRow('SELECT id FROM content_ideas WHERE id = ?', [id]);
     if (!current) return false;

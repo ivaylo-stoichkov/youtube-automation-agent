@@ -567,13 +567,18 @@ function renderAnalytics(analytics, learning = {}) {
 async function loadChannelSnapshot(refresh = false) {
   const button = $('#channel-snapshot-refresh');
   button.disabled = true;
+  const original = button.textContent;
+  if (refresh) button.textContent = 'Refreshing…';
   try {
     const data = await api(`/api/analytics/channel${refresh ? '?refresh=1' : ''}`);
     renderChannelSnapshot(data.result || {});
+    if (refresh) showToast(data.result?.available ? 'Channel numbers refreshed from YouTube.' : 'Could not refresh: ' + (data.result?.reason || 'YouTube did not answer.'), data.result?.available ? 'success' : 'error');
   } catch (error) {
     renderChannelSnapshot({ available: false, reason: error.message });
+    if (refresh) showToast('Could not refresh: ' + error.message, 'error');
   } finally {
     button.disabled = false;
+    button.textContent = original;
   }
 }
 
@@ -1006,6 +1011,8 @@ function renderOperator(strategy, runs, system) {
   $('#resume-operator-run').classList.toggle('hidden', !recoverable);
   $('#resume-operator-run').disabled = Boolean(system.setupRequired || system.readiness?.status === 'failed');
   if (recoverable) $('#resume-operator-run').dataset.runId = run.id;
+  $('#clear-operator-run').classList.toggle('hidden', !run || active);
+  if (run) $('#clear-operator-run').dataset.runId = run.id;
 
   if (!run) {
     $('#operator-run-title').textContent = strategy ? 'No runs yet' : 'Waiting for a strategy';
@@ -2723,6 +2730,13 @@ $('#cancel-operator-run').addEventListener('click', async event => {
   const runId = event.currentTarget.dataset.runId;
   if (runId && await askConfirm('Stop this autonomous run after the current agent stage?')) {
     await mutate(`/api/operator/runs/${encodeURIComponent(runId)}/cancel`, 'POST', {}, 'Operator stop requested.').catch(() => {});
+  }
+});
+
+$('#clear-operator-run').addEventListener('click', async event => {
+  const runId = event.currentTarget.dataset.runId;
+  if (runId && await askConfirm('Clear this run from the list? Videos and ideas it already made are not affected.', { okLabel: 'Clear run' })) {
+    await mutate(`/api/operator/runs/${encodeURIComponent(runId)}`, 'DELETE', undefined, 'Run cleared.').catch(() => {});
   }
 });
 

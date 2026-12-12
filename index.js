@@ -1833,6 +1833,13 @@ class YouTubeAutomationAgent {
       }
     });
 
+    this.app.delete('/api/operator/runs/:runId', protect, async (req, res) => {
+      const outcome = await this.db.deleteOperatorRun(req.params.runId);
+      if (outcome === 'missing') return res.status(404).json({ error: 'Operator run not found' });
+      if (outcome === 'active') return res.status(409).json({ error: 'Stop this run before clearing it.' });
+      return res.json({ success: true });
+    });
+
     this.app.post('/api/operator/runs/:runId/resume', protect, async (req, res) => {
       try {
         if (this.setupRequired || !this.agents.strategy) {
