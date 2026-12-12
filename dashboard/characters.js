@@ -31,13 +31,27 @@ function shrinkPicture(file) {
   });
 }
 
+function characterPicture(source, title) {
+  return `<button type="button" class="picture-open" data-picture="${escapeHTML(title)}" aria-label="Enlarge ${escapeHTML(title)}"><img src="${source}" alt="${escapeHTML(title)}"></button>`;
+}
+
+function openPicture(button) {
+  const { src, alt } = button.querySelector('img');
+  $('#picture-full').src = src;
+  $('#picture-full').alt = alt;
+  $('#picture-title').textContent = button.dataset.picture;
+  $('#picture-download').href = src;
+  $('#picture-download').download = `${button.dataset.picture.replace(/[^\w]+/g, '-')}.png`;
+  $('#picture-dialog').showModal();
+}
+
 function characterPoses(character, workspace) {
   if (!character.imageVersion) return '';
   const drawing = characterState.posing.has(character.id);
   const poses = (character.poses || []).map(pose => {
     const source = `/api/characters/${character.id}/poses/${pose.id}/image?workspace=${workspace}`;
     return `<li data-pose="${pose.id}">
-      <a href="${source}" target="_blank" rel="noopener"><img src="${source}" alt="${escapeHTML(`${character.name}: ${pose.label}`)}"></a>
+      ${characterPicture(source, `${character.name}: ${pose.label}`)}
       <span>${escapeHTML(pose.label)}</span>
       <button type="button" class="button ghost small" data-pose-delete>Delete</button>
     </li>`;
@@ -49,7 +63,7 @@ function characterPoses(character, workspace) {
       <label><span class="field-caption">Or describe your own</span><input data-pose-custom maxlength="120" placeholder="Holding a gold coin, looking up"></label>
       <button type="button" class="button secondary small" data-pose-draw${drawing ? ' disabled' : ''}>${drawing ? 'Drawing…' : 'Draw pose'}</button>
     </div>
-    <p class="panel-note">Each pose is one billed picture. Click a pose to open it full size.</p>
+    <p class="panel-note">Each pose is one billed picture. Click a picture to see it bigger.</p>
     <ul class="pose-list">${poses}</ul>
   </div>`;
 }
@@ -58,7 +72,7 @@ function characterCard(character) {
   const busy = characterState.busy.has(character.id);
   const workspace = encodeURIComponent(characterState.data.workspaceId);
   const picture = character.imageVersion
-    ? `<img src="/api/characters/${character.id}/image?workspace=${workspace}&v=${character.imageVersion}" alt="${escapeHTML(character.name)}">`
+    ? characterPicture(`/api/characters/${character.id}/image?workspace=${workspace}&v=${character.imageVersion}`, character.name)
     : empty('No picture yet.');
   return `<li class="character-card" data-character="${character.id}">
     <div class="character-main">
@@ -175,6 +189,7 @@ async function drawPose(card) {
 $('#characters-view').addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.dataset.picture !== undefined) return openPicture(button);
   const id = button.closest('[data-character]')?.dataset.character;
   if (button.id === 'character-describe') await describeCharacter(button);
   if (button.id === 'character-draw') await createCharacter(false, button);
@@ -229,6 +244,11 @@ $('#characters-view').addEventListener('change', async event => {
     showToast(error.message, 'error');
     await loadCharacters();
   }
+});
+
+// A click on the darkened page around the picture closes it.
+$('#picture-dialog').addEventListener('click', event => {
+  if (event.target === event.currentTarget) event.currentTarget.close();
 });
 
 // Load when the page is opened, including a direct visit to #characters.

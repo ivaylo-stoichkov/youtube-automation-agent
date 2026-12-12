@@ -961,7 +961,12 @@ kbd { font-family: var(--font-sans); border: 1px solid var(--line-strong); paddi
 .pose-list li { display: grid; gap: 6px; justify-items: start; align-content: start; font-size: 12px; }
 .pose-list img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); }
 @media (max-width: 760px) { .character-card { grid-template-columns: minmax(0, 1fr); } }
-.character-main > img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); }
+.picture-open { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.picture-dialog { width: min(820px, calc(100vw - 30px)); max-height: calc(100dvh - 30px); }
+.picture-dialog[open] { display: grid; gap: 14px; }
+.picture-dialog h2 { font-size: 18px; }
+#picture-full { display: block; width: 100%; max-height: calc(100dvh - 190px); object-fit: contain; background: #fff; border-radius: var(--radius); }
+.character-main .picture-open img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); }
 .character-card label { display: grid; gap: 4px; }
 .character-card input, .character-card textarea, .character-card select { width: 100%; }
 .ai-settings { display: grid; gap: 14px; }
