@@ -1557,8 +1557,12 @@ async function openContent(productionId) {
             ${item.review_notes ? `<p class="review-notes">${escapeHTML(item.review_notes)}</p>` : ''}
           </div>
           <div class="editor">
+            ${!canReview && item.schedule?.youtube_id ? `<section class="experiment-panel">
+              <div><p class="eyebrow">ON YOUTUBE</p><p>Change the title, description, tags or thumbnail below, then send them all to the live video.</p></div>
+              <button type="button" class="button primary" data-update-youtube="${escapeHTML(item.id)}" ${demo ? 'disabled' : ''}>Update on YouTube</button>
+            </section>` : ''}
             <label><span>Title</span><input name="title" maxlength="100" value="${escapeHTML(title)}" required></label>
-            ${`<div class="title-suggestions" data-title-suggestions data-published="${canReview ? 'false' : 'true'}">
+            ${`<div class="title-suggestions" data-title-suggestions>
               <button type="button" class="button secondary small" data-suggest-titles="${escapeHTML(item.id)}" ${demo ? 'disabled' : ''}>Suggest better titles</button>
               <ul class="suggestion-list" hidden></ul>
             </div>`}
@@ -1645,7 +1649,7 @@ async function openContent(productionId) {
       ui.lastReceipt = null;
       ui.lastExportPack = null;
     }
-    if (!canReview) form.querySelectorAll('#review-details input:not([data-thumbnail-words]), #review-details select, #review-details textarea').forEach(input => { input.disabled = true; });
+    if (!canReview) form.querySelectorAll('#review-details input:not([data-thumbnail-words]):not([name="title"]):not([name="description"]):not([name="tags"]), #review-details select, #review-details textarea:not([name="description"])').forEach(input => { input.disabled = true; });
     dialog.setAttribute('aria-labelledby', 'review-title');
     dialog.onclose = () => dialog.querySelectorAll('video').forEach(video => video.pause());
     if (!dialog.open) dialog.showModal();
@@ -1661,7 +1665,7 @@ function renderThumbnailPanel(item) {
   const options = item.assets?.thumbnailOptions || [];
   const current = item.assets?.thumbnail?.path;
   const words = options.at(-1)?.words || item.script?.thumbnailText || item.editorData?.title || item.script?.title || '';
-  const onYouTube = Boolean(item.schedule?.youtube_id);
+  const onYouTube = false; // a published video is changed with the Update on YouTube button
   const id = escapeHTML(item.id);
   return `<section class="experiment-panel thumbnail-panel" data-thumbnail-panel>
     <div><p class="eyebrow">THUMBNAIL</p><p>Make new ones in high-contrast colours, then pick the one to use. About $0.07 each.</p></div>
@@ -2190,6 +2194,27 @@ document.addEventListener('click', async event => {
     return;
   }
 
+  const updateYouTube = event.target.closest('[data-update-youtube]');
+  if (updateYouTube) {
+    const form = $('#content-review-form');
+    if (confirm('Change the title, description, tags and thumbnail of the live YouTube video to what is shown here?')) {
+      try {
+        updateYouTube.disabled = true;
+        updateYouTube.textContent = 'Updating…';
+        const productionId = updateYouTube.dataset.updateYoutube;
+        await api(`/api/content/${encodeURIComponent(productionId)}/update-youtube`, { method: 'POST', body: JSON.stringify({
+          title: form.elements.title.value, description: form.elements.description.value, tags: form.elements.tags.value, confirmed: true
+        }) });
+        await refreshContentDialog(productionId, 'YouTube is updated.');
+      } catch (error) {
+        updateYouTube.disabled = false;
+        updateYouTube.textContent = 'Update on YouTube';
+        showToast(error.message, 'error');
+      }
+    }
+    return;
+  }
+
   const suggestWords = event.target.closest('[data-suggest-words]');
   if (suggestWords) {
     const list = suggestWords.closest('.title-suggestions').querySelector('[data-word-list]');
@@ -2236,25 +2261,11 @@ document.addEventListener('click', async event => {
   }
 
   const useTitle = event.target.closest('[data-use-title]');
-  if (useTitle && useTitle.closest('[data-title-suggestions]').dataset.published === 'true') {
-    const productionId = useTitle.closest('[data-title-suggestions]').querySelector('[data-suggest-titles]').dataset.suggestTitles;
-    if (confirm(`Change the title on YouTube to:\n\n${useTitle.dataset.useTitle}`)) {
-      try {
-        useTitle.disabled = true;
-        await api(`/api/content/${encodeURIComponent(productionId)}/published-title`, { method: 'POST', body: JSON.stringify({ title: useTitle.dataset.useTitle, confirmed: true }) });
-        await refreshContentDialog(productionId, 'Title changed on YouTube.');
-      } catch (error) {
-        useTitle.disabled = false;
-        showToast(error.message, 'error');
-      }
-    }
-    return;
-  }
   if (useTitle) {
     const input = $('#content-review-form').elements.title;
     input.value = useTitle.dataset.useTitle;
     input.dispatchEvent(new window.Event('input', { bubbles: true }));
-    showToast('Title filled in. Press Save draft to keep it.');
+    showToast($('[data-update-youtube]') ? 'Title filled in. Press Update on YouTube to send it.' : 'Title filled in. Press Save draft to keep it.');
     return;
   }
 
@@ -2289,7 +2300,7 @@ document.addEventListener('click', async event => {
       useThumbnail.disabled = true;
       const response = await api(`/api/content/${encodeURIComponent(productionId)}/thumbnails/${index}/use`, { method: 'POST', body: JSON.stringify({ updateYouTube }) });
       showThumbnails(response.result);
-      showToast(response.updatedYouTube ? 'Thumbnail changed here and on YouTube.' : 'Thumbnail chosen.');
+      showToast($('[data-update-youtube]') ? 'Thumbnail chosen. Press Update on YouTube to send it.' : 'Thumbnail chosen.');
     } catch (error) {
       useThumbnail.disabled = false;
       showToast(error.message, 'error');

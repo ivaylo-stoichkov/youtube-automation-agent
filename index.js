@@ -1521,28 +1521,43 @@ class YouTubeAutomationAgent {
       }
     });
 
-    // A video already on YouTube: change its title there and here.
-    this.app.post('/api/content/:productionId/published-title', protect, async (req, res) => {
+    // A video already on YouTube: send the title, description, tags and chosen thumbnail.
+    this.app.post('/api/content/:productionId/update-youtube', protect, async (req, res) => {
       if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode changes nothing on YouTube' });
       try {
         const bundle = await this.db.getProductionBundle(req.params.productionId);
         const videoId = bundle?.schedule?.youtube_id;
         if (!videoId || bundle.schedule.status !== 'published') return res.status(409).json({ success: false, error: 'This video is not published' });
         if (req.body?.confirmed !== true) return res.status(400).json({ success: false, error: 'Confirm the change first' });
-        const title = String(req.body.title || '').trim();
-        if (!title || title.length > 100) return res.status(400).json({ success: false, error: 'Title must be between 1 and 100 characters' });
         if (!this.agents.publishing) throw new Error('YouTube is not connected');
-        await this.agents.publishing.setTitle(videoId, title);
+        const editorData = this.validateEditorData({
+          title: req.body.title, description: req.body.description, tags: req.body.tags
+        }, bundle.editorData);
+        await this.agents.publishing.setDetails(videoId, {
+          title: editorData.title, description: editorData.description, tags: editorData.tags
+        });
+        // The words are saved as soon as YouTube has them, even if the picture then fails.
         await this.db.saveContentReview(bundle.id, {
           status: bundle.review_status,
-          editorData: { ...bundle.editorData, title },
+          editorData,
           qualityChecks: bundle.qualityChecks,
           reviewNotes: bundle.review_notes,
           reviewedAt: bundle.reviewed_at
         });
-        bundle.schedule.title = title;
-        bundle.schedule.metadata = { ...bundle.schedule.metadata, seo: { ...(bundle.schedule.metadata?.seo || {}), title } };
+        bundle.schedule.title = editorData.title;
+        bundle.schedule.metadata = {
+          ...bundle.schedule.metadata,
+          seo: { ...(bundle.schedule.metadata?.seo || {}), title: editorData.title, description: editorData.description, tags: editorData.tags }
+        };
         await this.db.updateScheduleEntry(bundle.schedule);
+        const thumbnail = bundle.assets?.thumbnail;
+        if (thumbnail?.path && !thumbnail.simulated) {
+          try {
+            await this.agents.publishing.setThumbnail(videoId, thumbnail.path);
+          } catch (error) {
+            throw new Error(`Title, description and tags are updated on YouTube, but it refused the thumbnail: ${error.message}`);
+          }
+        }
         return res.json({ success: true, result: this.decorateContentBundle(await this.db.getProductionBundle(bundle.id)) });
       } catch (error) {
         return res.status(400).json({ success: false, error: error.message });

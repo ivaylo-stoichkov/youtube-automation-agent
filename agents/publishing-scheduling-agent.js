@@ -338,7 +338,7 @@ class PublishingSchedulingAgent {
     this.logger.info(`Thumbnail uploaded for video: ${videoId}`);
   }
 
-  async setTitle(videoId, title) {
+  async setDetails(videoId, { title, description, tags }) {
     const current = await this.youtube.videos.list({ part: 'snippet', id: videoId });
     const snippet = current.data.items?.[0]?.snippet;
     if (!snippet) throw new Error(`YouTube video not found: ${videoId}`);
@@ -347,16 +347,16 @@ class PublishingSchedulingAgent {
       requestBody: {
         id: videoId,
         snippet: {
-          title,
-          description: snippet.description || '',
-          tags: snippet.tags || [],
+          title: title || snippet.title,
+          description: description ?? (snippet.description || ''),
+          tags: tags ?? (snippet.tags || []),
           categoryId: snippet.categoryId || '22',
           defaultLanguage: snippet.defaultLanguage,
           defaultAudioLanguage: snippet.defaultAudioLanguage
         }
       }
     });
-    this.logger.info(`Title changed for video: ${videoId}`);
+    this.logger.info(`Title, description and tags changed for video: ${videoId}`);
   }
 
   async uploadThumbnail(videoId, thumbnailPath) {
