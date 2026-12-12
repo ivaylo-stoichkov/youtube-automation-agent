@@ -193,7 +193,7 @@
               <label class="full-row"><span>Content pillars</span><input name="contentPillars" placeholder="AI workflows, automation playbooks, tool reviews" required><small>Separate 1–8 durable themes with commas.</small></label>
               <label><span>Videos per week</span><input name="cadencePerWeek" type="number" min="1" max="7" value="1"></label>
               <label><span>Videos per planning run</span><input name="videosPerRun" type="number" min="1" max="5" value="1"></label>
-              <label><span>Default format</span><select name="defaultFormat"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option></select></label>
+              <label><span>Default format</span><select name="defaultFormat"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option><option value="whatif">What If story</option></select></label>
               <label><span>Default length</span><select name="defaultLength"><option value="short">Short · 2–4 min</option><option value="medium">Medium · 8–12 min</option><option value="long">Long · 15–20 min</option></select></label>
               <label><span>Primary outcome</span><select name="primaryKpi"><option value="views">Views</option><option value="watch_hours">Watch hours</option><option value="subscribers">Net subscribers</option><option value="engagement">Engagement rate</option><option value="revenue">Estimated revenue</option></select></label>
               <label><span>Target value</span><input name="targetValue" type="number" min="0.01" step="0.01" placeholder="100"></label>
@@ -379,6 +379,15 @@
       </section>
 
       <section id="assets-view" class="view">
+        <article class="panel settings-form asset-character">
+          <div class="panel-heading"><div><p class="eyebrow">Every video</p><h2>Channel character</h2></div></div>
+          <p class="panel-note">With a character saved, each new video gets a picture every few seconds with this character in it. That is many more billed pictures than before.</p>
+          <div class="asset-character-row">
+            <label><span>What the character looks like</span><textarea id="asset-character" rows="5" maxlength="600" placeholder="Head shape, hair, eyes, colours and the clothes it always wears"></textarea><small>Clear the box to go back to ordinary videos.</small></label>
+            <img id="asset-character-image" alt="Channel character" hidden>
+          </div>
+          <div class="form-actions"><button type="button" class="button secondary small" data-asset-character>Draw the character</button></div>
+        </article>
         <article class="panel">
           <div class="panel-heading"><div><p class="eyebrow">YouTube channel art</p><h2>Pictures</h2></div></div>
           <p class="panel-note">Made from your channel profile with your image key, which is billed for each picture. Download it, then upload it in YouTube Studio under Customisation.</p>
@@ -401,7 +410,7 @@
           <h2>Channel profile</h2>
           <div class="form-grid">
             <label><span>Channel name</span><input name="channelName" maxlength="120" required></label>
-            <label><span>Default format</span><select name="defaultStyle"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option></select></label>
+            <label><span>Default format</span><select name="defaultStyle"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option><option value="whatif">What If story</option></select></label>
             <label class="full-row"><span>Channel goal</span><textarea name="goal" rows="2"></textarea></label>
             <label class="full-row"><span>Target audience</span><textarea name="targetAudience" rows="2"></textarea></label>
             <label><span>Brand voice</span><input name="brandVoice" placeholder="Clear, credible, engaging"></label>
@@ -454,7 +463,7 @@
         <input type="hidden" name="recipeId" value="">
       </div>
       <div class="form-grid two">
-        <label><span>Format</span><select name="style"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option></select></label>
+        <label><span>Format</span><select name="style"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option><option value="whatif">What If story</option></select></label>
         <label><span>Length</span><select name="length"><option value="short">Short · 2–4 min</option><option value="medium" selected>Medium · 8–12 min</option><option value="long">Long · 15–20 min</option></select></label>
         <label><span>Caption style</span><select name="captionStyle"><option value="kinetic-pop">Kinetic Pop (Shorts)</option><option value="karaoke-bold">Karaoke Bold</option><option value="clean-bottom">Clean Editorial</option><option value="classic-srt">Classic SRT</option></select></label>
         <label><span>Local motion</span><select name="motionEffect"><option value="kenburns" selected>Ken Burns zoom &amp; pan</option><option value="static">Static crossfade</option></select></label>
@@ -474,7 +483,7 @@
       <label><span>Topic</span><input name="topic" maxlength="200" required></label>
       <label><span>Angle</span><textarea name="angle" rows="3" placeholder="What makes this take distinctive?"></textarea></label>
       <label><span>Why it is worth making</span><textarea name="rationale" rows="2"></textarea></label>
-      <label><span>Format</span><select name="style"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option></select></label>
+      <label><span>Format</span><select name="style"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option><option value="whatif">What If story</option></select></label>
       <div class="form-actions"><button type="submit" class="button primary">Add to backlog</button><button type="button" class="button ghost" data-close>Cancel</button></div>
     </form>
   </dialog>
@@ -489,7 +498,7 @@
       <label><span>Channel goal / mandate</span><textarea name="goal" rows="2" maxlength="500" placeholder="What audience problem does this channel solve?"></textarea></label>
       <div class="form-grid two">
         <label><span>Target audience</span><input name="targetAudience" maxlength="300" placeholder="Developers, founders, curious builders"></label>
-        <label><span>Default format</span><select name="defaultStyle"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option></select></label>
+        <label><span>Default format</span><select name="defaultStyle"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option><option value="whatif">What If story</option></select></label>
         <label><span>Monthly budget <small>(optional)</small></span><input name="monthlyBudget" type="number" min="0" step="1" placeholder="150"></label>
         <label><span>Budget currency</span><select name="outcomeCurrency"><option value="USD">USD</option><option value="EUR">EUR</option><option value="GBP">GBP</option><option value="CAD">CAD</option><option value="AUD">AUD</option></select></label>
       </div>

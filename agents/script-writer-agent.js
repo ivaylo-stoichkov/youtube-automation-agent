@@ -37,6 +37,11 @@ class ScriptWriterAgent {
         tone: 'analytical',
         pacing: 'detailed'
       },
+      whatif: {
+        structure: ['hook', 'first_moment', 'discovery', 'escalation', 'consequences', 'crisis', 'payoff', 'question'],
+        tone: 'vivid',
+        pacing: 'quick'
+      },
       story: {
         structure: ['hook', 'setup', 'conflict', 'journey', 'climax', 'resolution', 'lesson', 'cta'],
         tone: 'narrative',
@@ -51,6 +56,10 @@ class ScriptWriterAgent {
       
       const template = this.templates[strategy.contentType.toLowerCase()] || this.templates.explainer;
       const aiScript = await this.generateScriptWithAI(strategy, template);
+      // The stock template cannot tell a story, so stop before pictures are paid for.
+      if (!aiScript && strategy.contentType.toLowerCase() === 'whatif') {
+        throw new Error('The What If story could not be written. Check the AI text provider and try again.');
+      }
       if (aiScript) {
         aiScript.fullScript = this.formatFullScript(aiScript);
         await this.db.saveScript(aiScript);
@@ -106,7 +115,10 @@ class ScriptWriterAgent {
       return null;
     }
 
-    const prompt = `You are writing a YouTube script plan.
+    const whatIf = String(strategy.contentType).toLowerCase() === 'whatif';
+    const words = { short: 450, medium: 1400, long: 2900 }[strategy.requestedLengthKey] || 1400;
+    const character = String(await this.db.getSetting?.('channel_character') || '').trim();
+    const prompt = whatIf ? this.whatIfPrompt(strategy, words, character) : `You are writing a YouTube script plan.
 Return only valid JSON with this exact shape:
 {
   "title": "compelling title under 100 characters",
@@ -140,7 +152,7 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
 
     try {
       const response = await this.aiTextService.generateText(prompt, {
-        maxTokens: 1800,
+        maxTokens: whatIf ? Math.round(words * 3.5) : 1800,
         temperature: 0.7
       });
       const parsed = this.parseAIJsonResponse(response);
@@ -154,6 +166,7 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
       return {
         title: String(parsed.title).slice(0, 100),
         hook: this.normalizeAIHook(parsed.hook),
+        thumbnailText: String(parsed.thumbnailText || '').replace(/["<>]/g, '').trim().slice(0, 40),
         // The AI script is spoken as written, with no stock welcome or wrap-up around it.
         introduction: null,
         mainContent: {
@@ -178,6 +191,37 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
       this.logger.warn(`AI script generation failed; using template fallback: ${error.message}`);
       return null;
     }
+  }
+
+  whatIfPrompt(strategy, words, character) {
+    return `You are writing a narrated "What If" story for YouTube.
+Return only valid JSON with this exact shape:
+{
+  "title": "What If ...? title under 100 characters",
+  "thumbnailText": "a shocked line someone in the story would say, at most 5 words",
+  "hook": "the first one or two sentences of the story",
+  "sections": [
+    { "title": "short part name", "content": ["a paragraph of narration"], "duration": 60 }
+  ],
+  "cta": "one closing question to the viewer",
+  "claims": []
+}
+
+Topic: ${strategy.topic}
+Angle: ${strategy.angle}
+Audience: ${strategy.targetAudience}
+Voice: ${strategy.brandVoice || 'vivid, warm and a little funny'}
+Constraints: ${strategy.channelConstraints || 'nothing graphic, sexual or hateful'}
+${character ? `The viewer's character looks like this, so never contradict it: ${character}` : ''}
+
+How to write it:
+- Second person, present tense: the viewer is "you" and lives it.
+- Open inside one concrete moment, with the premise clear within the first four sentences. No greeting, no "imagine", no "in this video".
+- Small scenes with specific places, objects, prices and short spoken lines. Show, do not explain.
+- A few named people who come back. Set up small details early and pay them off at the end.
+- Each part raises the stakes: the fun, then what it costs, then a crisis, then an ending that means something.
+- Plain short sentences that sound good read aloud. About ${words} words of narration in total, in at most 8 sections.
+- Original story and names. Do not retell an existing video, book or film.`;
   }
 
   parseAIJsonResponse(response) {

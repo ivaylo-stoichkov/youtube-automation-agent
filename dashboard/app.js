@@ -2215,6 +2215,11 @@ document.addEventListener('change', event => {
 $('#generate-button').addEventListener('click', () => {
   const form = $('#generate-form');
   const settings = ui.state?.settings || {};
+  // Otherwise the dialog always asks for Explainer and the channel's own format is never used.
+  const style = ui.state?.profile?.default_style;
+  if (!form.dataset.dirty && [...form.elements.style.options].some(option => option.value === style)) {
+    form.elements.style.value = style;
+  }
   if (!form.dataset.dirty && settings.default_video_length) {
     form.elements.length.value = settings.default_video_length;
   }

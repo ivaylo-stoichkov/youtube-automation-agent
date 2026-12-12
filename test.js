@@ -39,6 +39,7 @@ class SystemTest {
       { name: 'Shorts Repurposing Studio', test: () => this.testShortsRepurposingStudio() },
       { name: 'Research and Provenance Desk', test: () => this.testProvenanceDesk() },
       { name: 'Channel Assets', test: () => this.testChannelAssets() },
+      { name: 'Character Story Video', test: () => this.testCharacterStory() },
       { name: 'DarkzSEO Discoverability Preflight', test: () => this.testDiscoverabilityPreflight() },
       { name: 'Open Issue Regressions', test: () => this.testOpenIssueRegressions() },
       { name: 'Reported Issue Fixes (#63, #65, #66)', test: () => this.testReportedIssueFixes() },
@@ -1676,6 +1677,81 @@ class SystemTest {
       }
     } finally {
       await fs.rm(directory, { recursive: true, force: true });
+    }
+  }
+
+  async testCharacterStory() {
+    const fs = require('fs').promises;
+    const os = require('os');
+    const sharp = require('sharp');
+    const { ProductionManagementAgent } = require('./agents/production-management-agent');
+    const { ScriptWriterAgent } = require('./agents/script-writer-agent');
+    const story = require('./utils/character-story');
+    const { runFFmpeg, getMediaDuration } = require('./utils/ffmpeg');
+
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'yaa-story-'));
+    const db = new Database();
+    db.dbPath = path.join(directory, 'story.db');
+    await db.initialize();
+    try {
+      const sentence = 'You open the door and the whole hallway is stacked with cash up to the ceiling light. ';
+      const writer = new ScriptWriterAgent(db, {});
+      writer.aiTextService = {
+        isAvailable: () => true,
+        generateText: async () => JSON.stringify({
+          title: 'What If You Woke Up Rich?',
+          thumbnailText: 'it is all yours?!',
+          hook: 'You wake up and the money is already there.',
+          sections: [{ title: 'The hallway', content: [sentence.repeat(2)], duration: 20 }],
+          cta: 'What would you do first?',
+          claims: []
+        })
+      };
+      const script = await writer.generateScript({ topic: 'money', contentType: 'Whatif', angle: 'story', keywords: [] });
+      if (script.thumbnailText !== 'it is all yours?!') throw new Error('The thumbnail line was lost');
+
+      await db.setSetting('channel_character', 'A round orange fox in a teal hoodie');
+      await fs.mkdir(path.join(directory, 'channel-assets'));
+      await fs.writeFile(path.join(directory, 'channel-assets', 'character.png'), 'reference');
+
+      const production = new ProductionManagementAgent(db, {}, { dataRoot: directory });
+      for (const name of ['audio', 'captions', 'videos', 'assets', 'production']) {
+        await fs.mkdir(path.join(directory, name), { recursive: true });
+      }
+      const generator = production.aiVideoGenerator;
+      const pictures = [];
+      generator.generateImage = async (prompt, imagePath, options = {}) => {
+        pictures.push({ prompt, reference: options.referenceImage });
+        await sharp({ create: { width: 640, height: 360, channels: 3, background: '#2a9' } }).png().toFile(imagePath);
+      };
+      generator.generateThumbnail = async () => ({ simulated: true });
+      generator.generateTTSAudio = async (text, audioPath) => {
+        await runFFmpeg(['-y', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=3', audioPath]);
+        generator.lastNarrationResult = { provider: 'fake', simulated: false };
+        return audioPath;
+      };
+
+      const beats = story.splitIntoBeats(script);
+      const productionData = { id: 'story-test', script, assets: {}, timeline: {}, estimatedDuration: '1 minute' };
+      await production.generateVideoContent(productionData);
+      await production.generateAudioNarration(productionData);
+      await production.generateCaptions(productionData);
+      await production.assembleVideo(productionData);
+
+      if (pictures.length !== beats.length || pictures.some(item => !item.reference || !item.prompt.includes('teal hoodie'))) {
+        throw new Error('Not every beat got its own picture of the character');
+      }
+      if (/Section \d/.test(beats.map(beat => beat.text).join(' '))) throw new Error('A heading would be read aloud');
+      const video = productionData.assets.finalVideo;
+      const seconds = video?.path && await getMediaDuration(video.path);
+      if (!seconds || Math.abs(seconds - 3) > 0.6) throw new Error(`The video lasts ${seconds}s for 3s of narration`);
+      if ((await fs.readdir(path.join(directory, 'videos'))).length !== 1) throw new Error('Render leftovers remain');
+      const manifest = require('./utils/scene-repair-service').buildInitialSceneManifest(productionData, {});
+      const scenes = manifest.scenes || manifest;
+      if (scenes.length !== beats.length) throw new Error('The scene list does not match the pictures');
+    } finally {
+      await db.close?.();
+      await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
     }
   }
 

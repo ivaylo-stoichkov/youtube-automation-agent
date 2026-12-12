@@ -32,6 +32,7 @@ const ART_KINDS = {
 
 const ART_ID = /^(avatar|banner|watermark)-(\d{13})-[0-9a-f]{6}$/;
 const DESCRIPTION_LIMIT = 1000;
+const CHARACTER_LIMIT = 600;
 const KEYWORDS_LIMIT = 500;
 
 function fail(message, status = 400) {
@@ -123,13 +124,18 @@ class ChannelAssetsService {
     const profile = await this.db.getChannelProfile() || {};
     const id = `${kind}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const rawPath = path.join(this.directory, `raw-${id}.png`);
+    const character = (await this.getCharacter()).description;
+    const reference = character ? await fs.readFile(this.characterPath()).catch(() => null) : null;
 
     await fs.mkdir(this.directory, { recursive: true });
     try {
       await generator.generateImage(
-        this.artPrompt(profile, kind, String(notes || '').trim().slice(0, 300)),
+        [
+          this.artPrompt(profile, kind, String(notes || '').trim().slice(0, 300)),
+          character ? `The subject is the channel character${reference ? ', exactly as in the attached image' : ''}: ${character}` : ''
+        ].filter(Boolean).join('\n'),
         rawPath,
-        { aspectRatio: spec.aspectRatio, imageSize: spec.imageSize }
+        { aspectRatio: spec.aspectRatio, imageSize: spec.imageSize, referenceImage: reference }
       );
       await this.saveArt(rawPath, id);
     } finally {
@@ -149,6 +155,47 @@ class ChannelAssetsService {
     }
     image = spec.extension === 'jpg' ? image.jpeg({ quality: 90 }) : image.png();
     await image.toFile(this.artPath(id));
+  }
+
+  characterPath() {
+    return path.join(this.directory, 'character.png');
+  }
+
+  async getCharacter() {
+    const stats = await fs.stat(this.characterPath()).catch(() => null);
+    return {
+      description: await this.db.getSetting('channel_character') || '',
+      imageVersion: stats ? Math.round(stats.mtimeMs) : null
+    };
+  }
+
+  // Clearing the description turns the character off and removes its picture.
+  async saveCharacter(description) {
+    const value = String(description || '').replace(/[<>]/g, '').trim().slice(0, CHARACTER_LIMIT);
+    await this.db.setSetting('channel_character', value);
+    if (!value) await fs.rm(this.characterPath(), { force: true });
+    return this.getCharacter();
+  }
+
+  // The reference every later picture of the character is drawn from.
+  async generateCharacter(generator) {
+    const { description } = await this.getCharacter();
+    if (!description) throw fail('Describe the character first');
+    const profile = await this.db.getChannelProfile() || {};
+    const rawPath = path.join(this.directory, 'raw-character.png');
+    await fs.mkdir(this.directory, { recursive: true });
+    try {
+      await generator.generateImage([
+        'A character reference sheet with one single character: full body, standing, facing the viewer, friendly neutral expression, centred on a plain white background.',
+        `Character: ${description}`,
+        profile.visual_style ? `Art style: ${profile.visual_style}` : '',
+        'No text, letters, logos or watermarks.'
+      ].filter(Boolean).join('\n'), rawPath, { aspectRatio: '1:1' });
+      await sharp(await fs.readFile(rawPath)).resize(1024, 1024, { fit: 'inside' }).png().toFile(this.characterPath());
+    } finally {
+      await fs.rm(rawPath, { force: true });
+    }
+    return this.getCharacter();
   }
 
   async getAbout() {

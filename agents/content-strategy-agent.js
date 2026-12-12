@@ -348,7 +348,7 @@ class ContentStrategyAgent {
     const prompt = `You are the strategy lead for an autonomous YouTube channel.
 Turn the channel strategy and the supplied research signals into a focused content plan.
 Return only a valid JSON array with exactly ${targetCount} items using this shape:
-[{"topic":"specific video topic","pillar":"one exact content pillar from the supplied strategy","angle":"distinct audience-relevant angle","rationale":"why this advances the channel objective using the supplied evidence","format":"explainer|tutorial|list|review|story","length":"short|medium|long","sourceUrls":["exact URL from the supplied source catalog"]}]
+[{"topic":"specific video topic","pillar":"one exact content pillar from the supplied strategy","angle":"distinct audience-relevant angle","rationale":"why this advances the channel objective using the supplied evidence","format":"explainer|tutorial|list|review|story|whatif","length":"short|medium|long","sourceUrls":["exact URL from the supplied source catalog"]}]
 
 Channel objective: ${channelStrategy.objective}
 Audience: ${channelStrategy.audience}
@@ -403,7 +403,7 @@ Do not invent trend data, statistics, sources, URLs, or factual claims. Use only
   }
 
   normalizeAutonomousPlan(plan, channelStrategy, targetCount, research = {}) {
-    const formats = new Set(['explainer', 'tutorial', 'list', 'review', 'story']);
+    const formats = new Set(['explainer', 'tutorial', 'list', 'review', 'story', 'whatif']);
     const lengths = new Set(['short', 'medium', 'long']);
     const allowedSourceUrls = new Set((research.sourceCatalog || []).map(source => source.url));
     const pillars = channelStrategy.contentPillars || [];

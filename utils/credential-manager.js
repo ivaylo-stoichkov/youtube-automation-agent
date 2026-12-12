@@ -13,6 +13,14 @@ async function writePrivateFile(filePath, contents) {
   await fs.chmod(filePath, 0o600).catch(() => {});
 }
 
+const YOUTUBE_SCOPES = [
+  'https://www.googleapis.com/auth/youtube.upload',
+  'https://www.googleapis.com/auth/youtube',
+  'https://www.googleapis.com/auth/youtube.readonly',
+  'https://www.googleapis.com/auth/yt-analytics.readonly',
+  'https://www.googleapis.com/auth/youtube.force-ssl'
+];
+
 class CredentialManager {
   constructor(options = {}) {
     this.logger = new Logger('CredentialManager');
@@ -112,17 +120,9 @@ class CredentialManager {
       this.credentials.youtube.redirect_uris[0]
     );
 
-    const scopes = [
-      'https://www.googleapis.com/auth/youtube.upload',
-      'https://www.googleapis.com/auth/youtube',
-      'https://www.googleapis.com/auth/youtube.readonly',
-      'https://www.googleapis.com/auth/yt-analytics.readonly',
-      'https://www.googleapis.com/auth/youtube.force-ssl'
-    ];
-
     const authUrl = oauth2Client.generateAuthUrl({
       access_type: 'offline',
-      scope: scopes,
+      scope: YOUTUBE_SCOPES,
     });
 
     console.log(chalk.cyan('\n🔗 Please visit this URL to authorize the application:'));
@@ -901,4 +901,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { CredentialManager };
+module.exports = { CredentialManager, YOUTUBE_SCOPES };

@@ -73,7 +73,11 @@ function durationSeconds(value, fallback = 60) {
 }
 
 function buildInitialSceneManifest(production = {}, providerResult = {}) {
-  const blueprints = scriptScenes(production.script || {});
+  // Character videos already have a picture and a measured length for each few sentences.
+  const beats = production.assets?.video?.beats;
+  const blueprints = beats?.length
+    ? beats.map(beat => ({ label: beat.label, scriptText: beat.text, prompt: beat.prompt || beat.text }))
+    : scriptScenes(production.script || {});
   const totalDuration = durationSeconds(production.estimatedDuration || production.assets?.finalVideo?.duration, Math.max(30, blueprints.length * 8));
   const wordCounts = blueprints.map(scene => Math.max(8, scene.scriptText.trim().split(/\s+/).filter(Boolean).length));
   const totalWords = wordCounts.reduce((sum, count) => sum + count, 0);
@@ -86,7 +90,7 @@ function buildInitialSceneManifest(production = {}, providerResult = {}) {
 
   return blueprints.map((scene, position) => {
     const generatedScene = generated.find(item => String(item.label || '').toLowerCase() === scene.label.toLowerCase()) || generated[position];
-    const imagePath = visualAssets[position % Math.max(1, visualAssets.length)] || null;
+    const imagePath = beats?.[position]?.imagePath || visualAssets[position % Math.max(1, visualAssets.length)] || null;
     const assetPath = generatedScene?.path || imagePath;
     const assetType = generatedScene?.path ? 'video' : imagePath ? 'image' : 'missing';
     const provider = generatedScene?.provider || (assetType === 'image' ? 'image-provider' : providerResult.actualProvider || 'slideshow');
@@ -94,7 +98,7 @@ function buildInitialSceneManifest(production = {}, providerResult = {}) {
       id: `scene_${crypto.randomUUID()}`,
       position,
       ...scene,
-      duration: Math.max(2, Number(((wordCounts[position] / totalWords) * totalDuration).toFixed(2))),
+      duration: Math.max(2, Number((beats?.[position]?.duration || (wordCounts[position] / totalWords) * totalDuration).toFixed(2))),
       assetType,
       assetOrigin: 'generated',
       assetPath,

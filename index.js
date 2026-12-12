@@ -520,6 +520,7 @@ class YouTubeAutomationAgent {
         'list',
         'review',
         'story',
+        'whatif',
         'educational',
         'informative',
         'engaging',
@@ -626,7 +627,7 @@ class YouTubeAutomationAgent {
     const status = text('status', current.status || 'draft', 20).toLowerCase();
     const primaryKpi = text('primaryKpi', current.primary_kpi || 'views', 30).toLowerCase();
     const outcomeCurrency = text('outcomeCurrency', current.outcome_currency || 'USD', 3).toUpperCase();
-    if (!['explainer', 'tutorial', 'list', 'review', 'story'].includes(defaultFormat)) {
+    if (!['explainer', 'tutorial', 'list', 'review', 'story', 'whatif'].includes(defaultFormat)) {
       throw new Error('defaultFormat is not supported');
     }
     if (!['short', 'medium', 'long'].includes(defaultLength)) throw new Error('defaultLength is not supported');
@@ -811,6 +812,11 @@ class YouTubeAutomationAgent {
       return new ChannelAssetsService(this.db, path.join(dataDir, 'channel-assets'));
     };
     const textService = () => this.agents?.seoOptimizer?.aiText || this.agents?.strategy?.aiText;
+    const imageGenerator = () => {
+      const generator = this.agents?.production?.aiVideoGenerator
+        || new AIVideoGenerator(this.credentials?.credentials || {}, { db: this.db });
+      return generator.openai || generator.gemini ? generator : null;
+    };
     const sendError = (res, error) => res.status(error.status || 500).json({ success: false, error: error.message });
     const demoRefusal = res => res.status(403).json({ success: false, error: 'Generation is disabled in interactive demo mode' });
 
@@ -822,6 +828,7 @@ class YouTubeAutomationAgent {
           workspaceId: this.currentWorkspaceId(),
           channelName: profile?.channel_name || '',
           art: await assets.listArt(),
+          character: await assets.getCharacter(),
           ...await assets.getAbout()
         });
       } catch (error) {
@@ -842,9 +849,8 @@ class YouTubeAutomationAgent {
     this.app.post('/api/channel-assets/art', protect, async (req, res) => {
       try {
         if (this.demoMode) return demoRefusal(res);
-        const generator = this.agents?.production?.aiVideoGenerator
-          || new AIVideoGenerator(this.credentials?.credentials || {}, { db: this.db });
-        if (!generator.openai && !generator.gemini) {
+        const generator = imageGenerator();
+        if (!generator) {
           return res.status(503).json({ success: false, error: 'Add a Gemini or OpenAI key to make pictures' });
         }
         return res.status(201).json({ success: true, result: await service().generateArt(generator, req.body?.kind, req.body?.notes) });
@@ -857,6 +863,35 @@ class YouTubeAutomationAgent {
       try {
         await service().deleteArt(req.params.id);
         return res.json({ success: true });
+      } catch (error) {
+        return sendError(res, error);
+      }
+    });
+
+    this.app.get('/api/channel-assets/character/image', async (_req, res) => {
+      try {
+        const file = path.resolve(service().characterPath());
+        await fs.access(file);
+        return res.sendFile(file);
+      } catch (_error) {
+        return res.status(404).json({ error: 'No character picture yet' });
+      }
+    });
+
+    this.app.put('/api/channel-assets/character', protect, async (req, res) => {
+      try {
+        return res.json({ success: true, result: await service().saveCharacter(req.body?.description) });
+      } catch (error) {
+        return sendError(res, error);
+      }
+    });
+
+    this.app.post('/api/channel-assets/character', protect, async (req, res) => {
+      try {
+        if (this.demoMode) return demoRefusal(res);
+        const generator = imageGenerator();
+        if (!generator) return res.status(503).json({ success: false, error: 'Add a Gemini or OpenAI key to make pictures' });
+        return res.status(201).json({ success: true, result: await service().generateCharacter(generator) });
       } catch (error) {
         return sendError(res, error);
       }
@@ -2211,7 +2246,7 @@ class YouTubeAutomationAgent {
     // Step 1: Strategy
     const strategy = await this.runGenerationStage(jobId, 'strategy', 10, async () => {
       const generated = await this.agents.strategy.generateContentStrategy(topic);
-      const contentStyles = new Set(['tutorial', 'explainer', 'list', 'review', 'story']);
+      const contentStyles = new Set(['tutorial', 'explainer', 'list', 'review', 'story', 'whatif']);
       const requestedStyle = style || profile.default_style || null;
       if (requestedStyle && contentStyles.has(requestedStyle.toLowerCase())) {
         generated.contentType = requestedStyle.charAt(0).toUpperCase() + requestedStyle.slice(1).toLowerCase();

@@ -11,6 +11,7 @@
     "demo": "node index.js --demo",
     "mcp": "node mcp/server.js",
     "setup": "node setup.js",
+    "connect:youtube": "node scripts/connect-youtube.js",
     "walkthrough": "node walkthrough.js",
     "growth:snapshot": "node scripts/growth/snapshot-github.js",
     "docs:screenshots": "node scripts/docs/capture-screenshots.js",

@@ -50,7 +50,7 @@ const MCP_TOOLS = [
         topic: { type: 'string', description: 'Video topic (<= 200 chars)' },
         angle: { type: 'string', description: 'Distinctive editorial angle' },
         rationale: { type: 'string', description: 'Why viewers will watch this now' },
-        style: { type: 'string', enum: ['explainer', 'tutorial', 'list', 'review', 'story'] }
+        style: { type: 'string', enum: ['explainer', 'tutorial', 'list', 'review', 'story', 'whatif'] }
       },
       required: ['topic']
     }

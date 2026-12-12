@@ -516,6 +516,8 @@ class AIVideoGenerator {
     if (this.gemini) {
       providers.push({ name: 'Gemini', model: this.geminiImageModel(), run: () => this.generateGeminiImage(prompt, imagePath, options) });
     }
+    // Only Gemini is given the character picture, so it goes first when there is one.
+    if (options.referenceImage) providers.sort((a, b) => (b.name === 'Gemini') - (a.name === 'Gemini'));
     if (!providers.length) {
       throw new Error('No image generation provider configured');
     }
@@ -572,7 +574,9 @@ class AIVideoGenerator {
 
     const response = await this.gemini.models.generateContent({
       model,
-      contents: prompt,
+      contents: options.referenceImage
+        ? [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: options.referenceImage.toString('base64') } }, { text: prompt }] }]
+        : prompt,
       config: {
         responseModalities: ['IMAGE'],
         imageConfig: {
@@ -1422,7 +1426,7 @@ class AIVideoGenerator {
     }
   }
 
-  async generateThumbnail(script, style = "ethereal") {
+  async generateThumbnail(script, style = "ethereal", character = null) {
     this.logger.info('Generating custom thumbnail...');
 
     try {
@@ -1430,10 +1434,17 @@ class AIVideoGenerator {
         return await this.simulateThumbnailGeneration(script, style);
       }
 
-      const prompt = `YouTube thumbnail for "${script.title}", ${style} style, eye-catching, high contrast text, professional design, clickable, engaging`;
+      const prompt = character
+        ? [
+          `YouTube thumbnail for "${script.title}".`,
+          `The main character, drawn large with a strong expression${character.image ? ' and matching the attached image exactly' : ''}: ${character.description}`,
+          `Art style: ${style}. Bright, high contrast, one dramatic moment from the story.`,
+          `Unlike the video pictures, this thumbnail does have text. Across the top, very large bold words, spelled exactly: "${script.thumbnailText || script.title}". No other text.`
+        ].join('\n')
+        : `YouTube thumbnail for "${script.title}", ${style} style, eye-catching, high contrast text, professional design, clickable, engaging`;
       const thumbnailPath = path.join(__dirname, '..', 'uploads', 'thumbnails', `thumbnail_${Date.now()}.png`);
 
-      await this.generateImage(prompt, thumbnailPath);
+      await this.generateImage(prompt, thumbnailPath, { referenceImage: character?.image });
       const metadata = await sharp(thumbnailPath).metadata();
 
       return {

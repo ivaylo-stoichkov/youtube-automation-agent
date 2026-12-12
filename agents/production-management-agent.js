@@ -3,6 +3,8 @@ const fs = require('fs').promises;
 const { Logger } = require('../utils/logger');
 const { AIVideoGenerator } = require('../utils/ai-video-generator');
 const { SceneRepairService } = require('../utils/scene-repair-service');
+const { AITextService } = require('../utils/ai-text-service');
+const story = require('../utils/character-story');
 
 class ProductionManagementAgent {
   constructor(db, credentials, options = {}) {
@@ -63,7 +65,7 @@ class ProductionManagementAgent {
         status: 'processing',
         assets: {
           script: await this.processScript(script),
-          thumbnail: await this.processThumbnail(thumbnail, script),
+          thumbnail: await this.processThumbnail(thumbnail, script, await story.loadCharacter(this.db, this.resolveDataRoot())),
           audio: null, // Will be generated later
           video: null, // Will be generated later
           captions: null // Will be generated later
@@ -174,7 +176,7 @@ class ProductionManagementAgent {
     // Add main content
     if (script.mainContent && script.mainContent.sections) {
       script.mainContent.sections.forEach((section, index) => {
-        ttsText += `Section ${index + 1}: ${section.title}\n`;
+        if (script.metadata?.generationSource !== 'ai') ttsText += `Section ${index + 1}: ${section.title}\n`;
         
         if (Array.isArray(section.content)) {
           section.content.forEach(line => {
@@ -219,11 +221,13 @@ class ProductionManagementAgent {
     return ttsText;
   }
 
-  async processThumbnail(thumbnail, script) {
+  async processThumbnail(thumbnail, script, character = null) {
     try {
       // Try to generate AI thumbnail first
       const thumbnailScript = thumbnail.script || script || { title: thumbnail.title || 'Untitled Video' };
-      const aiThumbnail = await this.aiVideoGenerator.generateThumbnail(thumbnailScript, 'ethereal');
+      const aiThumbnail = character
+        ? await this.aiVideoGenerator.generateThumbnail(script, (await this.db.getChannelProfile?.())?.visual_style || 'cartoon', character)
+        : await this.aiVideoGenerator.generateThumbnail(thumbnailScript, 'ethereal');
 
       // generateThumbnail returns a simulated placeholder instead of throwing when
       // no image provider works; the designer's real image beats that placeholder.
@@ -312,6 +316,10 @@ class ProductionManagementAgent {
     try {
       const { script } = productionData;
       
+      // A channel with its own character gets a picture for every few seconds of narration.
+      const character = await story.loadCharacter(this.db, this.resolveDataRoot());
+      if (character) return await this.generateStoryPictures(productionData, character);
+
       // Generate visual assets using DALL-E
       const visualPrompts = this.createVisualPromptsFromScript(script);
       const visualAssets = [];
@@ -340,6 +348,33 @@ class ProductionManagementAgent {
       // Fallback to placeholder
       return await this.createVideoElements(productionData);
     }
+  }
+
+  async generateStoryPictures(productionData, character) {
+    const { script } = productionData;
+    const profile = await this.db.getChannelProfile?.() || {};
+    const beats = story.splitIntoBeats(script);
+    const writer = new AITextService(this.credentials?.credentials || this.credentials || {});
+    const shown = await story.describeBeats(writer, beats, script.title, character, this.logger);
+    const files = await story.makePictures(
+      this.aiVideoGenerator,
+      shown.map(description => story.picturePrompt(description, character, profile.visual_style)),
+      path.join(this.resolveDataRoot(), 'assets', productionData.id),
+      character,
+      this.logger
+    );
+    beats.forEach((beat, index) => Object.assign(beat, { imagePath: files[index], prompt: shown[index] }));
+    productionData.assets.video = {
+      visualAssets: files,
+      beats,
+      duration: productionData.estimatedDuration,
+      format: 'mp4',
+      resolution: '1920x1080',
+      fps: 30,
+      generatedWith: 'AI'
+    };
+    productionData.timeline.videoGenerated = new Date().toISOString();
+    return files;
   }
 
   async createVideoElements(productionData) {
@@ -436,11 +471,11 @@ class ProductionManagementAgent {
     try {
       const audioPath = path.join(this.dataRoot || path.join(__dirname, '..', 'data'), 'audio', `${productionData.id}_narration.mp3`);
       
-      // Read the TTS script
-      const ttsText = await fs.readFile(productionData.assets.script.ttsPath, 'utf8');
-      
       // Generate audio using AI TTS and retain the provider evidence returned by the generator.
-      const generatedPath = await this.aiVideoGenerator.generateTTSAudio(ttsText, audioPath);
+      const beats = productionData.assets.video?.beats;
+      const generatedPath = beats
+        ? await story.narrate(this.aiVideoGenerator, beats, audioPath)
+        : await this.aiVideoGenerator.generateTTSAudio(await fs.readFile(productionData.assets.script.ttsPath, 'utf8'), audioPath);
       const evidence = this.aiVideoGenerator.lastNarrationResult || {};
       const usable = await this.aiVideoGenerator.isUsableAudioFile(generatedPath);
 
@@ -475,7 +510,10 @@ class ProductionManagementAgent {
     const captionsPath = path.join(this.dataRoot || path.join(__dirname, '..', 'data'), 'captions', `${productionData.id}_captions.srt`);
     
     // Generate SRT captions based on script timing
-    const captions = await this.createSRTCaptions(productionData);
+    const beats = productionData.assets.video?.beats;
+    const captions = beats?.every(beat => beat.duration)
+      ? this.sceneRepair.buildSRT(beats.map(beat => ({ scriptText: beat.text, duration: beat.duration })))
+      : await this.createSRTCaptions(productionData);
     
     await fs.mkdir(path.dirname(captionsPath), { recursive: true });
     await fs.writeFile(captionsPath, captions);
@@ -590,7 +628,12 @@ class ProductionManagementAgent {
       }
 
       // Use AI Video Generator to create the final video
-      const producedPath = await this.aiVideoGenerator.generateVideo(
+      const beats = productionData.assets.video?.beats;
+      const timed = narrationReady && beats?.every(beat => beat.duration);
+      if (timed) this.aiVideoGenerator.lastVideoResult = { requestedProvider: 'slideshow', actualProvider: 'slideshow', model: 'local-ffmpeg', scenes: [] };
+      const producedPath = timed ? await story.renderVideo(this.aiVideoGenerator, beats, productionData.assets.audio.path, finalVideoPath, {
+        motionEffect: productionData.motionEffect || await this.db.getSetting?.('video_motion_effect')
+      }) : await this.aiVideoGenerator.generateVideo(
         productionData.script,
         productionData.assets.video.visualAssets || [],
         productionData.assets.audio.path,
