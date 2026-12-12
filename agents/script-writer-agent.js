@@ -135,6 +135,7 @@ Channel constraints: ${strategy.channelConstraints || 'none beyond the factual-s
 Preferred call to action: ${strategy.callToAction || 'invite the viewer to subscribe'}
 Keywords: ${(strategy.keywords || []).join(', ')}
 Research sources: ${JSON.stringify(strategy.researchSources || [])}
+The hook is the first thing spoken and must earn the first 30 seconds: open on the most interesting moment, question or surprise, in one or two sentences. No greeting, no "welcome back", no "in this video". The first section carries straight on from the hook and the last section ends the piece properly, because only the cta is added after your sections.
 Avoid fabricated statistics, unsupported claims, and fake urgency. List every externally verifiable factual claim in claims. Use only exact URLs from Research sources; use an empty sourceUrls array when the supplied sources do not support a claim.`;
 
     try {
@@ -153,12 +154,13 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
       return {
         title: String(parsed.title).slice(0, 100),
         hook: this.normalizeAIHook(parsed.hook),
-        introduction: await this.generateIntroduction(strategy),
+        // The AI script is spoken as written, with no stock welcome or wrap-up around it.
+        introduction: null,
         mainContent: {
           sections,
           totalDuration: this.calculateSectionsDuration(sections)
         },
-        conclusion: await this.generateConclusion(strategy),
+        conclusion: null,
         callToAction: this.normalizeAICTA(parsed.cta, strategy),
         duration: this.estimateDuration({ sections }),
         tone: template.tone,
@@ -248,9 +250,9 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
       return {
         type: 'call_to_action',
         subscribe: String(cta.subscribe || cta.text || `Subscribe for more on ${strategy.topic}.`),
-        like: String(cta.like || 'Like this video if it helped.'),
-        comment: String(cta.comment || `Share your experience with ${strategy.topic} in the comments.`),
-        nextVideo: String(cta.nextVideo || 'Watch the next related video for more context.'),
+        like: String(cta.like || ''),
+        comment: String(cta.comment || ''),
+        nextVideo: String(cta.nextVideo || ''),
         duration: '15 seconds'
       };
     }
@@ -258,9 +260,9 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
     return {
       type: 'call_to_action',
       subscribe: String(cta || `Subscribe for more practical videos about ${strategy.topic}.`),
-      like: 'Like this video if it helped.',
-      comment: `Share your experience with ${strategy.topic} in the comments.`,
-      nextVideo: 'Watch the next related video for more context.',
+      like: '',
+      comment: '',
+      nextVideo: '',
       duration: '15 seconds'
     };
   }
@@ -689,12 +691,14 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
     fullScript += `[${script.hook.duration}] HOOK\n`;
     fullScript += `${script.hook.text}\n\n`;
     
-    // Introduction
-    fullScript += `[${script.introduction.duration}] INTRODUCTION\n`;
-    fullScript += `${script.introduction.greeting}\n`;
-    fullScript += `${script.introduction.topicIntro}\n`;
-    fullScript += `${script.introduction.valueProposition}\n`;
-    fullScript += `${script.introduction.credibility}\n\n`;
+    if (script.introduction) {
+      // Introduction
+      fullScript += `[${script.introduction.duration}] INTRODUCTION\n`;
+      fullScript += `${script.introduction.greeting}\n`;
+      fullScript += `${script.introduction.topicIntro}\n`;
+      fullScript += `${script.introduction.valueProposition}\n`;
+      fullScript += `${script.introduction.credibility}\n\n`;
+    }
     
     // Main Content
     fullScript += 'MAIN CONTENT\n';
@@ -734,12 +738,14 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
       fullScript += '\n';
     }
     
-    // Conclusion
-    fullScript += `[${script.conclusion.duration}] CONCLUSION\n`;
-    script.conclusion.recap.forEach(line => {
-      fullScript += `${line}\n`;
-    });
-    fullScript += `\n${script.conclusion.finalThought}\n\n`;
+    if (script.conclusion) {
+      // Conclusion
+      fullScript += `[${script.conclusion.duration}] CONCLUSION\n`;
+      script.conclusion.recap.forEach(line => {
+        fullScript += `${line}\n`;
+      });
+      fullScript += `\n${script.conclusion.finalThought}\n\n`;
+    }
     
     // Call to Action
     fullScript += `[${script.callToAction.duration}] CALL TO ACTION\n`;

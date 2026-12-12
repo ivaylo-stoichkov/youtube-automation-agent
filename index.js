@@ -1696,7 +1696,7 @@ class YouTubeAutomationAgent {
     this.app.post('/api/ideas/:ideaId/generate', protect, async (req, res) => {
       const idea = await this.db.updateContentIdea(req.params.ideaId, { status: 'generating' });
       if (!idea) return res.status(404).json({ error: 'Idea not found' });
-      const job = await this.startGenerationJob({ topic: idea.topic, style: idea.style, length: req.body?.length || 'medium', source: 'idea' });
+      const job = await this.startGenerationJob({ topic: idea.topic, style: idea.style, length: req.body?.length, source: 'idea' });
       await this.db.updateContentIdea(idea.id, { status: 'generated' });
       return res.status(202).json({ success: true, result: job });
     });
@@ -1763,6 +1763,11 @@ class YouTubeAutomationAgent {
         const captionStyle = String(req.body.default_caption_style || '').trim();
         if (!isValidCaptionStyle(captionStyle)) return res.status(400).json({ error: 'Unsupported default caption style' });
         await this.db.setSetting('default_caption_style', captionStyle);
+      }
+      if (req.body?.default_video_length !== undefined) {
+        const length = String(req.body.default_video_length || '').trim().toLowerCase();
+        if (!['short', 'medium', 'long'].includes(length)) return res.status(400).json({ error: 'Video length must be short, medium or long' });
+        await this.db.setSetting('default_video_length', length);
       }
       if (req.body?.video_motion_effect !== undefined) {
         const motion = String(req.body.video_motion_effect || '').trim().toLowerCase();
@@ -2022,6 +2027,12 @@ class YouTubeAutomationAgent {
       const error = new Error(`Generation is busy (${this.activeJobs.size}/${maxConcurrent} active jobs). Try again when the current job finishes.`);
       error.status = 429;
       throw error;
+    }
+
+    // A request that names no length gets the channel's default.
+    if (!input.length) {
+      const length = await this.db.getSetting('default_video_length');
+      if (length) input = { ...input, length };
     }
 
     const validation = this.validateGenerateRequestBody(input);

@@ -1006,6 +1006,7 @@ function populateSettings(profile = {}, settings = {}, providers = [], system = 
     aiTextModel: settings.ai_text_model || '',
     ttsProvider: settings.tts_provider || 'auto',
     ttsVoice: settings.tts_voice || '',
+    defaultVideoLength: settings.default_video_length || 'medium',
     defaultCaptionStyle: settings.default_caption_style || 'clean-bottom',
     videoMotionEffect: settings.video_motion_effect || 'kenburns',
     videoProvider: settings.video_provider || 'slideshow',
@@ -2214,6 +2215,9 @@ document.addEventListener('change', event => {
 $('#generate-button').addEventListener('click', () => {
   const form = $('#generate-form');
   const settings = ui.state?.settings || {};
+  if (!form.dataset.dirty && settings.default_video_length) {
+    form.elements.length.value = settings.default_video_length;
+  }
   if (!form.dataset.dirty && settings.default_caption_style) {
     form.elements.captionStyle.value = settings.default_caption_style;
   }
@@ -2846,6 +2850,7 @@ $('#profile-form').addEventListener('submit', async event => {
       ai_text_model: values.aiTextModel || '',
       tts_provider: values.ttsProvider || 'auto',
       tts_voice: values.ttsVoice || '',
+      default_video_length: values.defaultVideoLength || 'medium',
       default_caption_style: values.defaultCaptionStyle || 'clean-bottom',
       video_motion_effect: values.videoMotionEffect || 'kenburns',
       video_provider: values.videoProvider,
