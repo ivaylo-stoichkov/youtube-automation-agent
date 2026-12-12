@@ -165,7 +165,8 @@ class ShortsRepurposingService {
       if (!['private', 'unlisted', 'public'].includes(input.privacyStatus)) throw new Error('Short privacy is invalid');
       changes.privacyStatus = input.privacyStatus;
     }
-    if (clip.status === 'rendered' && Object.keys(changes).some(key => ['layout', 'captionStyle'].includes(key))) {
+    // The dashboard sends every field on each save, so only a real change of look discards the render.
+    if (clip.status === 'rendered' && ['layout', 'captionStyle'].some(key => changes[key] !== undefined && changes[key] !== clip[key])) {
       changes.status = 'proposed';
       changes.outputPath = null;
       changes.captionsPath = null;

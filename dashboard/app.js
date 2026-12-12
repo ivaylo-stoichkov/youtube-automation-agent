@@ -2203,6 +2203,8 @@ document.addEventListener('click', async event => {
   if (publishNow) {
     if (!confirm('Publish this video to YouTube now using the selected privacy setting?')) return;
     try {
+      // Save first, so the upload uses what is on screen.
+      await mutate(`/api/content/${encodeURIComponent(publishNow.dataset.publishNowContent)}`, 'PATCH', contentFormData(), 'Draft saved.');
       await mutate(`/api/content/${encodeURIComponent(publishNow.dataset.publishNowContent)}/publish-now`, 'POST', {}, 'Content published.');
       $('#content-dialog').close();
     } catch (_error) { /* toast already shown */ }

@@ -1322,7 +1322,8 @@ class YouTubeAutomationAgent {
         const filePath = req.params.kind === 'video' ? clip.outputPath : req.params.kind === 'captions' ? clip.captionsPath : null;
         if (!filePath) return res.status(404).json({ error: 'Short asset not found' });
         const resolved = path.resolve(filePath);
-        const shortsRoot = path.resolve(__dirname, 'data', 'shorts');
+        // Each channel keeps its Shorts in its own folder.
+        const shortsRoot = path.resolve(this.shorts.dataRoot);
         if (!resolved.startsWith(`${shortsRoot}${path.sep}`)) return res.status(403).json({ error: 'Short asset path is not allowed' });
         await fs.access(resolved);
         return res.sendFile(resolved);
@@ -1442,6 +1443,7 @@ class YouTubeAutomationAgent {
           reviewNotes: req.body.reviewNotes ?? bundle.review_notes,
           reviewedAt: bundle.reviewed_at
         });
+        await this.syncScheduleEdits(bundle, editorData);
         return res.json({ success: true, result: this.decorateContentBundle(result) });
       } catch (error) {
         return res.status(400).json({ success: false, error: error.message });
@@ -2943,6 +2945,20 @@ class YouTubeAutomationAgent {
       data: { productionId, publishTime: scheduleEntry.publishTime }
     });
     return { productionId, reviewStatus: 'approved', qualityScore: quality.score, schedule: scheduleEntry };
+  }
+
+  // The upload reads the schedule entry, so edits saved after approval have to reach it.
+  async syncScheduleEdits(bundle, editorData) {
+    const entry = bundle.schedule;
+    if (!entry || ['published', 'uploading', 'uploaded', 'reconciliation_required'].includes(entry.status)) return;
+    const seo = { ...(entry.metadata?.seo || {}) };
+    for (const key of ['title', 'description', 'tags']) {
+      if (editorData[key]) seo[key] = editorData[key];
+    }
+    entry.title = seo.title || entry.title;
+    entry.metadata = { ...entry.metadata, seo, privacyStatus: editorData.privacyStatus || entry.metadata?.privacyStatus };
+    await this.db.updateScheduleEntry(entry);
+    await this.agents.publishing?.loadPublishQueue();
   }
 
   async start() {
