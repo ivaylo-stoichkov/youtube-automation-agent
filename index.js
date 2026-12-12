@@ -548,8 +548,8 @@ class YouTubeAutomationAgent {
       value.style = allowedStyles.has(style.toLowerCase()) ? style.toLowerCase() : style || null;
     }
 
-    if (!['short', 'medium', 'long'].includes(value.length)) {
-      return { valid: false, status: 400, error: 'length must be short, medium, or long' };
+    if (!['short', 'compact', 'standard', 'medium', 'long'].includes(value.length)) {
+      return { valid: false, status: 400, error: 'length must be short, compact, standard, medium, or long' };
     }
 
     if (body.strategyContext !== undefined && body.strategyContext !== null) {
@@ -652,7 +652,7 @@ class YouTubeAutomationAgent {
     if (!['explainer', 'tutorial', 'list', 'review', 'story', 'whatif'].includes(defaultFormat)) {
       throw new Error('defaultFormat is not supported');
     }
-    if (!['short', 'medium', 'long'].includes(defaultLength)) throw new Error('defaultLength is not supported');
+    if (!['short', 'compact', 'standard', 'medium', 'long'].includes(defaultLength)) throw new Error('defaultLength is not supported');
     if (!['draft', 'active', 'paused'].includes(status)) throw new Error('status must be draft, active, or paused');
     if (!['views', 'watch_hours', 'subscribers', 'engagement', 'revenue'].includes(primaryKpi)) {
       throw new Error('primaryKpi is not supported');
@@ -1951,7 +1951,7 @@ class YouTubeAutomationAgent {
       }
       if (req.body?.default_video_length !== undefined) {
         const length = String(req.body.default_video_length || '').trim().toLowerCase();
-        if (!['short', 'medium', 'long'].includes(length)) return res.status(400).json({ error: 'Video length must be short, medium or long' });
+        if (!['short', 'compact', 'standard', 'medium', 'long'].includes(length)) return res.status(400).json({ error: 'Video length must be short, compact, standard, medium or long' });
         await this.db.setSetting('default_video_length', length);
       }
       if (req.body?.default_video_type !== undefined) {
@@ -2417,7 +2417,7 @@ class YouTubeAutomationAgent {
     const { jobId = null, strategyContext: rawStrategyContext = {} } = options;
     const strategyContext = rawStrategyContext || {};
     const profile = await this.db.getChannelProfile() || {};
-    const lengthLabels = { short: '2-4 minutes', medium: '8-12 minutes', long: '15-20 minutes' };
+    const lengthLabels = { short: '2-4 minutes', compact: '4-7 minutes', standard: '7-10 minutes', medium: '10-15 minutes', long: '15-20 minutes' };
 
     // Step 1: Strategy
     const strategy = await this.runGenerationStage(jobId, 'strategy', 10, async () => {

@@ -117,7 +117,7 @@ class ScriptWriterAgent {
     }
 
     const whatIf = String(strategy.contentType).toLowerCase() === 'whatif';
-    const words = { short: 450, medium: 1400, long: 2900 }[strategy.requestedLengthKey] || 1400;
+    const words = { short: 450, compact: 800, standard: 1250, medium: 1850, long: 2600 }[strategy.requestedLengthKey] || 1850;
     const characters = whatIf ? await activeCharacters(this.db) : null;
     const prompt = whatIf ? this.whatIfPrompt(strategy, words, characters) : `You are writing a YouTube script plan.
 Return only valid JSON with this exact shape:
@@ -205,7 +205,7 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
       cast.length ? `These recurring characters belong to the channel. Use them by name as the other people wherever they fit: ${cast.map(item => `${item.name} (${item.description})`).join('; ')}` : ''
     ].filter(Boolean).join('\n');
     // A short video has no room for a long run of wishes.
-    const wishes = words <= 600 ? 'three wishes' : words <= 1800 ? 'six to eight wishes' : 'eight to ten wishes';
+    const wishes = words <= 600 ? 'three wishes' : words <= 1000 ? 'four or five wishes' : words <= 1800 ? 'six to eight wishes' : 'eight to ten wishes';
     const facts = words <= 600 ? 'one short true fact' : 'two short true facts or studies, about a third and two thirds of the way through';
     return `You are writing an original narrated "What If" story for YouTube: a wish comes true, costs something, is lost in front of people, and leaves a smaller, better life.
 Return only valid JSON with this exact shape:

@@ -195,7 +195,7 @@ function renderDashboard() {
   $('#ingest-url-button').disabled = demoMode || setupRequired;
   $('#generation-note').textContent = demoMode
     ? 'Demo preview. Import and generation are disabled. Run npm run walkthrough to configure your own channel.'
-    : 'Follow progress in Overview. You can cancel between stages.';
+    : 'You check the script first, then the voiceover. The video is only made when you press Generate.';
   renderViewContext();
   $('#review-badge').textContent = reviews.length;
   $('#review-badge').classList.toggle('hidden', reviews.length === 0);

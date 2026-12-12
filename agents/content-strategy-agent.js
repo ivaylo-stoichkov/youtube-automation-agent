@@ -404,7 +404,7 @@ Do not invent trend data, statistics, sources, URLs, or factual claims. Use only
 
   normalizeAutonomousPlan(plan, channelStrategy, targetCount, research = {}) {
     const formats = new Set(['explainer', 'tutorial', 'list', 'review', 'story', 'whatif']);
-    const lengths = new Set(['short', 'medium', 'long']);
+    const lengths = new Set(['short', 'compact', 'standard', 'medium', 'long']);
     const allowedSourceUrls = new Set((research.sourceCatalog || []).map(source => source.url));
     const pillars = channelStrategy.contentPillars || [];
     const seen = new Set();
