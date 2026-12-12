@@ -6,6 +6,7 @@ const { SceneRepairService } = require('../utils/scene-repair-service');
 const { AITextService } = require('../utils/ai-text-service');
 const story = require('../utils/character-story');
 const spend = require('../utils/spend');
+const { getMediaDuration } = require('../utils/ffmpeg');
 
 class ProductionManagementAgent {
   constructor(db, credentials, options = {}) {
@@ -52,7 +53,7 @@ class ProductionManagementAgent {
     try {
       this.logger.info('Processing content for production...');
       
-      const { strategy, script, thumbnail, seo, jobId = null, captionStyle = null, motionEffect = null } = contentData;
+      const { strategy, script, thumbnail, seo, jobId = null, captionStyle = null, motionEffect = null, voiceover = null } = contentData;
       
       spend.name(script.title);
 
@@ -101,7 +102,7 @@ class ProductionManagementAgent {
       await this.generateVideoContent(productionData);
       
       // Generate audio narration
-      await this.generateAudioNarration(productionData);
+      await this.generateAudioNarration(productionData, voiceover);
       
       // Generate captions
       await this.generateCaptions(productionData);
@@ -130,6 +131,28 @@ class ProductionManagementAgent {
       this.logger.error('Failed to process content:', error);
       throw error;
     }
+  }
+
+  // The narration on its own, so it can be heard before any picture is paid for.
+  async createVoiceover(script, jobId) {
+    const directory = path.join(this.resolveDataRoot(), 'audio');
+    await fs.mkdir(directory, { recursive: true });
+    const audioPath = path.join(directory, `${jobId}_voiceover.mp3`);
+    const character = await story.loadCharacter(this.db, this.resolveDataRoot());
+    const beats = character ? story.splitIntoBeats(script) : null;
+    const made = beats
+      ? await story.narrate(this.aiVideoGenerator, beats, audioPath)
+      : await this.aiVideoGenerator.generateTTSAudio(this.formatScriptForTTS(script), audioPath);
+    const evidence = this.aiVideoGenerator.lastNarrationResult || {};
+    if (evidence.simulated || !await this.aiVideoGenerator.isUsableAudioFile(made)) {
+      throw new Error('No voiceover could be made. Check the voice choice on the AI settings page.');
+    }
+    return {
+      path: made,
+      seconds: Math.round(await getMediaDuration(made).catch(() => 0)),
+      evidence,
+      beats: beats && beats.map(({ text, duration }) => ({ text, duration }))
+    };
   }
 
   generateProductionId() {
@@ -470,7 +493,7 @@ class ProductionManagementAgent {
     return elements;
   }
 
-  async generateAudioNarration(productionData) {
+  async generateAudioNarration(productionData, voiceover = null) {
     this.logger.info('Generating AI audio narration...');
     
     try {
@@ -478,10 +501,16 @@ class ProductionManagementAgent {
       
       // Generate audio using AI TTS and retain the provider evidence returned by the generator.
       const beats = productionData.assets.video?.beats;
-      const generatedPath = beats
-        ? await story.narrate(this.aiVideoGenerator, beats, audioPath)
-        : await this.aiVideoGenerator.generateTTSAudio(await fs.readFile(productionData.assets.script.ttsPath, 'utf8'), audioPath);
-      const evidence = this.aiVideoGenerator.lastNarrationResult || {};
+      // An approved voiceover is used as it is, unless the pictures no longer line up with it.
+      const approved = voiceover && (!beats || (voiceover.beats?.length === beats.length
+        && beats.every((beat, index) => beat.text === voiceover.beats[index].text)));
+      if (approved) beats?.forEach((beat, index) => { beat.duration = voiceover.beats[index].duration; });
+      const generatedPath = approved
+        ? voiceover.path
+        : beats
+          ? await story.narrate(this.aiVideoGenerator, beats, audioPath)
+          : await this.aiVideoGenerator.generateTTSAudio(await fs.readFile(productionData.assets.script.ttsPath, 'utf8'), audioPath);
+      const evidence = (approved ? voiceover.evidence : this.aiVideoGenerator.lastNarrationResult) || {};
       const usable = await this.aiVideoGenerator.isUsableAudioFile(generatedPath);
 
       productionData.assets.audio = {

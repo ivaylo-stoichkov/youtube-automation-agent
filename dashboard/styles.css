@@ -1003,3 +1003,12 @@ kbd { font-family: var(--font-sans); border: 1px solid var(--line-strong); paddi
 .spend-table th, .spend-table td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); }
 .spend-table th { color: var(--muted); font-weight: 600; }
 .spend-table .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status.awaiting_review { color: var(--amber); background: var(--amber-soft); }
+.draft-dialog { width: min(760px, calc(100vw - 32px)); }
+.draft-dialog form { display: grid; gap: 14px; }
+#draft-voice:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+#draft-audio { flex: 1; min-width: 220px; }
+#draft-sections { display: grid; gap: 14px; }
+.draft-section { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
+.draft-dialog textarea { resize: vertical; line-height: 1.5; }
+.draft-actions { position: sticky; bottom: 0; background: var(--panel); box-shadow: 0 40px 0 var(--panel); padding: 12px 0; flex-wrap: wrap; }

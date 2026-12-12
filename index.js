@@ -39,6 +39,7 @@ const { LocalizationDubbingService, SUPPORTED_LANGUAGES } = require('./utils/loc
 const { DemoSeedService } = require('./utils/demo-seed-service');
 const aiSettings = require('./utils/ai-settings');
 const spend = require('./utils/spend');
+const { draftOf, applyDraft, spokenMinutes } = require('./utils/script-draft');
 const { AIVideoGenerator } = require('./utils/ai-video-generator');
 const { ChannelAssetsService } = require('./utils/channel-assets-service');
 const { CharactersService } = require('./utils/characters-service');
@@ -566,6 +567,9 @@ class YouTubeAutomationAgent {
       }
     }
 
+    // Stops after the script and after the voiceover until each is approved.
+    if (body.reviewFirst === true) value.reviewFirst = true;
+
     if (body.captionStyle !== undefined && body.captionStyle !== null && body.captionStyle !== '') {
       if (!isValidCaptionStyle(body.captionStyle)) {
         return { valid: false, status: 400, error: 'captionStyle must be kinetic-pop, karaoke-bold, clean-bottom, or classic-srt' };
@@ -820,6 +824,7 @@ class YouTubeAutomationAgent {
     this.setupChannelAssetsAPI();
     this.setupAISettingsAPI();
     this.setupSpendingAPI();
+    this.setupDraftAPI();
     this.setupCharactersAPI();
   }
 
@@ -1193,6 +1198,11 @@ class YouTubeAutomationAgent {
     this.app.post('/api/jobs/:jobId/cancel', protect, async (req, res) => {
       const job = await this.db.getGenerationJob(req.params.jobId);
       if (!job) return res.status(404).json({ error: 'Job not found' });
+      // Nothing is running while a job waits to be checked, so it ends at once.
+      if (job.status === 'awaiting_review') {
+        const discarded = await this.db.updateGenerationJob(job.id, { status: 'cancelled', completedAt: new Date().toISOString() });
+        return res.json({ success: true, result: discarded });
+      }
       if (!['queued', 'running'].includes(job.status)) {
         return res.status(409).json({ error: 'Only queued or running jobs can be cancelled' });
       }
@@ -2226,6 +2236,9 @@ class YouTubeAutomationAgent {
       ...validation.value,
       source: input.source || 'manual'
     });
+    const { reviewFirst, captionStyle, motionEffect, videoType } = validation.value;
+    // Kept with the job so that continuing or resuming it uses the same choices.
+    await this.db.updateGenerationJob(job.id, { details: { options: { reviewFirst, captionStyle, motionEffect, videoType } } });
 
     const work = this.runGenerationJob(job.id, validation.value)
       .catch(error => this.logger.error(`Generation job ${job.id} failed:`, error))
@@ -2267,14 +2280,19 @@ class YouTubeAutomationAgent {
     }
 
     const checkpoints = await this.db.listGenerationCheckpoints(job.id);
-    const resumeFrom = options.stage || this.recovery.resumePoint(checkpoints);
+    const resumeFrom = options.stage || this.recoveryService().resumePoint(checkpoints);
     if (!GENERATION_STAGES.includes(resumeFrom)) {
       const error = new Error('Resume stage is not supported');
       error.status = 400;
       throw error;
     }
-    if (options.stage) await this.recovery.resetFrom(job.id, resumeFrom);
+    if (options.stage) await this.recoveryService().resetFrom(job.id, resumeFrom);
+    // Running an earlier step again means approving it again.
+    const approved = { ...(job.details?.approved || {}) };
+    if (['strategy', 'script'].includes(options.stage)) delete approved.script;
+    if (['strategy', 'script', 'voiceover'].includes(options.stage)) delete approved.voice;
     const input = {
+      ...(job.details?.options || {}),
       topic: job.topic,
       style: job.style,
       length: job.length || 'medium',
@@ -2287,6 +2305,7 @@ class YouTubeAutomationAgent {
       cancelRequested: false,
       completedAt: null,
       details: {
+        approved,
         resumeCount: Number(job.details?.resumeCount || 0) + 1,
         resumeFrom,
         failedStage: null
@@ -2338,7 +2357,8 @@ class YouTubeAutomationAgent {
         strategyContext: input.strategyContext,
         captionStyle: input.captionStyle,
         motionEffect: input.motionEffect,
-        videoType: input.videoType
+        videoType: input.videoType,
+        reviewFirst: input.reviewFirst
       });
       await this.db.updateGenerationJob(jobId, {
         status: 'completed',
@@ -2353,6 +2373,11 @@ class YouTubeAutomationAgent {
       await this.db.setSetting('last_content_generation', new Date().toISOString());
       return result;
     } catch (error) {
+      if (error.code === 'AWAITING_REVIEW') {
+        await this.db.updateGenerationJob(jobId, { status: 'awaiting_review', stage: error.stage, progress: error.progress, error: null });
+        this.emitEvent('job_updated', { jobId, status: 'awaiting_review', stage: error.stage, progress: error.progress });
+        return null;
+      }
       const cancelled = error.code === 'JOB_CANCELLED';
       const current = await this.db.getGenerationJob(jobId);
       const failedStage = current?.stage || 'starting';
@@ -2431,6 +2456,19 @@ class YouTubeAutomationAgent {
       () => this.agents.scriptWriter.generateScript(strategy)
     );
     this.logger.info(`Script generated: ${script.title}`);
+    spend.name(script.title);
+
+    let voiceover = null;
+    if (options.reviewFirst && jobId) {
+      await this.waitForApproval(jobId, 'script', 30);
+      voiceover = await this.runGenerationStage(
+        jobId,
+        'voiceover',
+        35,
+        () => this.agents.production.createVoiceover(script, jobId)
+      );
+      await this.waitForApproval(jobId, 'voice', 38);
+    }
 
     // Step 3: Thumbnail Design
     const thumbnail = await this.runGenerationStage(
@@ -2461,6 +2499,7 @@ class YouTubeAutomationAgent {
         thumbnail,
         seo: seoData,
         jobId,
+        voiceover,
         captionStyle: options.captionStyle,
         motionEffect: options.motionEffect
       })
@@ -2530,13 +2569,101 @@ class YouTubeAutomationAgent {
       await this.updateJobStage(jobId, stage, progress);
       return producer();
     }
+    return this.recoveryService().run(jobId, stage, progress, producer);
+  }
+
+  recoveryService() {
     if (!this.recovery) {
       this.recovery = new GenerationRecoveryService(this.db, {
         logger: this.logger,
         updateJobStage: (...args) => this.updateJobStage(...args)
       });
     }
-    return this.recovery.run(jobId, stage, progress, producer);
+    return this.recovery;
+  }
+
+  async waitForApproval(jobId, step, progress) {
+    const job = await this.db.getGenerationJob(jobId);
+    if (job?.details?.approved?.[step]) return;
+    throw Object.assign(new Error(`Waiting for the ${step} to be checked`), { code: 'AWAITING_REVIEW', stage: `${step}_review`, progress });
+  }
+
+  // The job waiting to be checked, with its script and voiceover.
+  async getDraft(jobId) {
+    const job = await this.db.getGenerationJob(jobId);
+    if (!job) throw Object.assign(new Error('Generation job not found'), { status: 404 });
+    if (job.status !== 'awaiting_review') throw Object.assign(new Error('This video is not waiting for you'), { status: 409 });
+    const script = (await this.db.getGenerationCheckpoint(job.id, 'script'))?.artifact;
+    if (!script) throw Object.assign(new Error('The saved script is missing'), { status: 409 });
+    const voiceover = (await this.db.getGenerationCheckpoint(job.id, 'voiceover'))?.artifact || null;
+    return { job, script, voiceover, step: job.stage === 'voice_review' ? 'voice' : 'script' };
+  }
+
+  draftView({ script, voiceover, step }) {
+    const text = this.agents.production.formatScriptForTTS(script);
+    return { ...draftOf(script), ...spokenMinutes(text), step, voiceSeconds: voiceover?.seconds || null };
+  }
+
+  // Saving a changed script throws away the voiceover that read the old one.
+  async saveDraftScript(jobId, edits) {
+    const draft = await this.getDraft(jobId);
+    const script = applyDraft(draft.script, edits);
+    script.fullScript = this.agents.scriptWriter.formatFullScript(script);
+    await this.db.saveGenerationCheckpoint(jobId, 'script', { status: 'completed', artifact: script });
+    await this.recoveryService().resetFrom(jobId, 'voiceover');
+    await this.db.updateGenerationJob(jobId, { title: script.title, stage: 'script_review', progress: 30, details: { approved: {} } });
+    spend.during(jobId, () => spend.name(script.title));
+    return this.draftView({ script, voiceover: null, step: 'script' });
+  }
+
+  async runDraft(jobId, approved) {
+    const job = await this.db.getGenerationJob(jobId);
+    const maxConcurrent = Math.max(1, parseInt(process.env.MAX_CONCURRENT_JOBS || '1', 10));
+    if (this.activeJobs.has(jobId) || this.activeJobs.size >= maxConcurrent) {
+      throw Object.assign(new Error('Another video is being made. Try again when it finishes.'), { status: 429 });
+    }
+    await this.db.updateGenerationJob(jobId, { status: 'queued', error: null, details: { approved } });
+    const input = { ...(job.details?.options || {}), topic: job.topic, style: job.style, length: job.length || 'medium', strategyContext: job.details?.strategyContext || {} };
+    const work = this.runGenerationJob(jobId, input)
+      .catch(error => this.logger.error(`Generation job ${jobId} failed:`, error))
+      .finally(() => this.activeJobs.delete(jobId));
+    this.activeJobs.set(jobId, work);
+  }
+
+  setupDraftAPI() {
+    const protect = this.requireAPIKey();
+    const route = handler => async (req, res) => {
+      try {
+        return await handler(req, res);
+      } catch (error) {
+        return res.status(error.status || 400).json({ success: false, error: error.message });
+      }
+    };
+    const paid = handler => route(async (req, res) => {
+      if (this.demoMode) return res.status(403).json({ success: false, error: 'Generation is disabled in interactive demo mode' });
+      await handler(req);
+      return res.status(202).json({ success: true });
+    });
+
+    this.app.get('/api/jobs/:jobId/draft', protect, route(async (req, res) => res.json(this.draftView(await this.getDraft(req.params.jobId)))));
+    this.app.put('/api/jobs/:jobId/script', protect, route(async (req, res) => res.json(await this.saveDraftScript(req.params.jobId, req.body))));
+    this.app.get('/api/jobs/:jobId/voiceover', protect, route(async (req, res) => {
+      const { voiceover } = await this.getDraft(req.params.jobId);
+      if (!voiceover) return res.status(404).json({ error: 'There is no voiceover yet' });
+      res.set('Cache-Control', 'no-store');
+      return res.sendFile(path.resolve(voiceover.path), { dotfiles: 'allow' });
+    }));
+    this.app.post('/api/jobs/:jobId/continue', protect, paid(async req => {
+      const { job, step } = await this.getDraft(req.params.jobId);
+      await this.runDraft(job.id, { ...(job.details?.approved || {}), [step]: true });
+    }));
+    this.app.post('/api/jobs/:jobId/redo/:step', protect, paid(async req => {
+      const { job } = await this.getDraft(req.params.jobId);
+      const again = { script: ['script', {}], voice: ['voiceover', { script: true }] }[req.params.step];
+      if (!again) throw new Error('Only the script or the voiceover can be made again');
+      await this.recoveryService().resetFrom(job.id, again[0]);
+      await this.runDraft(job.id, again[1]);
+    }));
   }
 
   validateEditorData(input = {}, existing = {}) {

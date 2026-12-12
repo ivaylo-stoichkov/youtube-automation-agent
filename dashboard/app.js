@@ -157,7 +157,8 @@ function renderDashboard() {
   const state = ui.state;
   const reviews = state.pipeline.filter(needsReview);
   const scheduled = state.schedule.filter(item => item.status === 'scheduled');
-  const actionableJobs = state.jobs.filter(job => ['queued', 'running', 'failed', 'interrupted'].includes(job.status));
+  const actionableJobs = state.jobs.filter(job => ['queued', 'running', 'awaiting_review', 'failed', 'interrupted'].includes(job.status));
+  window.followDraft?.(state.jobs);
 
   const { demoMode, localOnlyMode, setupRequired, automationPaused, initialized, agents, version } = state.system;
   const channel = state.profile?.channel_name || state.portfolio?.channels?.find(ch => ch.id === state.workspaceId)?.name || 'Your channel';
@@ -333,13 +334,15 @@ function renderJobs(jobs) {
     container.innerHTML = empty('No generation runs yet.');
     return;
   }
-  const stages = ['strategy', 'script', 'thumbnail', 'seo', 'production', 'quality_review'];
+  const allStages = ['strategy', 'script', 'voiceover', 'thumbnail', 'seo', 'production', 'quality_review'];
   container.innerHTML = jobs.slice(0, 6).map(job => {
     const checkpoints = Array.isArray(job.checkpoints) ? job.checkpoints : [];
     const completed = new Set(checkpoints.filter(item => item.status === 'completed').map(item => item.stage));
     const mediaTasks = Array.isArray(job.mediaTasks) ? job.mediaTasks : [];
     const mediaCompleted = mediaTasks.filter(item => item.status === 'succeeded').length;
     const mediaProviders = [...new Set(mediaTasks.map(item => label(item.provider)))].join(', ');
+    const stages = allStages.filter(stage => stage !== 'voiceover' || checkpoints.some(item => item.stage === stage));
+    const waiting = job.status === 'awaiting_review';
     const resumeFrom = stages.find(stage => !completed.has(stage)) || 'quality_review';
     const recoverable = ['failed', 'interrupted'].includes(job.status);
     return `
@@ -347,13 +350,14 @@ function renderJobs(jobs) {
       ${job.status === 'completed' ? icon('check', 'done') : recoverable ? icon('alert', 'issue') : icon('activity')}
       <div class="job-meta">
         <strong>${escapeHTML(job.title || job.topic || 'Agent-selected topic')}</strong>
-        <div class="meta-line">${statusChip(job.status)} · ${escapeHTML(label(job.stage))}</div>
+        <div class="meta-line">${statusChip(job.status)} · ${escapeHTML(waiting ? (job.stage === 'voice_review' ? 'check the voiceover' : 'check the script') : label(job.stage))}</div>
         ${checkpoints.length ? `<div class="checkpoint-line">${completed.size}/${stages.length} stages saved${job.details?.reusedStages?.length ? ` · ${job.details.reusedStages.length} reused` : ''}</div>` : ''}
         ${mediaTasks.length ? `<div class="checkpoint-line">Video: ${mediaCompleted}/${mediaTasks.length} clips ready · ${escapeHTML(mediaProviders)}</div>` : ''}
         ${['queued', 'running'].includes(job.status) ? `<div class="progress"><i style="width:${Math.max(0, Math.min(100, job.progress || 0))}%"></i></div>` : ''}
       </div>
       <time>${timeAgo(job.updated_at)}</time>
       ${['queued', 'running'].includes(job.status) ? `<button class="text-button" data-cancel-job="${escapeHTML(job.id)}">Cancel</button>` : ''}
+      ${waiting ? `<button class="button primary small" data-open-draft="${escapeHTML(job.id)}">${job.stage === 'voice_review' ? 'Listen' : 'Read script'}</button>` : ''}
       ${recoverable ? `<div class="job-recovery"><select data-resume-stage-for="${escapeHTML(job.id)}" aria-label="Stage to resume from">${stages.map(stage => `<option value="${stage}" ${stage === resumeFrom ? 'selected' : ''}>${escapeHTML(label(stage))}</option>`).join('')}</select><button class="button secondary small" data-resume-job="${escapeHTML(job.id)}">Resume</button></div>` : ''}
     </article>`;
   }).join('');
@@ -2361,11 +2365,14 @@ $('#generate-form').addEventListener('submit', async event => {
     captionStyle: values.captionStyle || undefined,
     motionEffect: values.motionEffect || undefined,
     videoType: values.videoType || undefined,
+    reviewFirst: true,
     recipeId: values.recipeId || undefined,
     ...(ui.ingestedContext ? { strategyContext: ui.ingestedContext } : {})
   };
   try {
-    await mutate('/generate', 'POST', payload, 'Generation job started.');
+    const started = await mutate('/generate', 'POST', payload, 'Writing the script…');
+    window.watchDraft(started.result.id);
+    location.hash = 'overview';
     $('#generate-dialog').close();
     $('#generate-form').reset();
     $('#generate-form [name="recipeId"]').value = '';

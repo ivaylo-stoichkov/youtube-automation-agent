@@ -36,6 +36,8 @@ class SEOOptimizerAgent {
 
       if (aiSEO) {
         ({ title, description, tags } = aiSEO);
+        // A What If video keeps its question as the title, with nothing added.
+        if (String(strategy.contentType).toLowerCase() === 'whatif') title = script.title;
       } else {
         this.logger.info('Using template SEO optimization');
         // Generate optimized title

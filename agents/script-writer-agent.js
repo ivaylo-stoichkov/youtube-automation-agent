@@ -164,8 +164,10 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
       }
 
       this.logger.info(`Using AI script generation via ${this.aiTextService.providerName}`);
+      // A What If title is the question itself.
+      const title = whatIf ? String(parsed.title).replace(/^(what if[^?]*\?).*$/i, '$1') : String(parsed.title);
       return {
-        title: String(parsed.title).slice(0, 100),
+        title: title.slice(0, 100),
         hook: this.normalizeAIHook(parsed.hook),
         thumbnailText: String(parsed.thumbnailText || '').replace(/["<>]/g, '').trim().slice(0, 40),
         // The AI script is spoken as written, with no stock welcome or wrap-up around it.
@@ -181,6 +183,9 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
         pacing: template.pacing,
         keywords: strategy.keywords || [],
         claims: this.normalizeAIClaims(parsed.claims, strategy.researchSources || []),
+        // For the person to check while reading; a story has no sources to hold these against.
+        factsToCheck: (Array.isArray(parsed.factsToCheck) ? parsed.factsToCheck : [])
+          .map(fact => String(fact).trim().slice(0, 500)).filter(Boolean).slice(0, 5),
         metadata: {
           strategy,
           generatedAt: new Date().toISOString(),
@@ -199,34 +204,51 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
       main ? `The viewer ("you")${main.name ? ` looks like ${main.name}` : ' looks like this'}, so never contradict it: ${main.description}` : '',
       cast.length ? `These recurring characters belong to the channel. Use them by name as the other people wherever they fit: ${cast.map(item => `${item.name} (${item.description})`).join('; ')}` : ''
     ].filter(Boolean).join('\n');
-    return `You are writing a narrated "What If" story for YouTube.
+    // A short video has no room for a long run of wishes.
+    const wishes = words <= 600 ? 'three wishes' : words <= 1800 ? 'six to eight wishes' : 'eight to ten wishes';
+    const facts = words <= 600 ? 'one short true fact' : 'two short true facts or studies, about a third and two thirds of the way through';
+    return `You are writing an original narrated "What If" story for YouTube: a wish comes true, costs something, is lost in front of people, and leaves a smaller, better life.
 Return only valid JSON with this exact shape:
 {
-  "title": "What If ...? title under 100 characters",
+  "title": "the What If question and nothing after the question mark, under 100 characters",
   "thumbnailText": "a shocked line someone in the story would say, at most 5 words",
   "hook": "the first one or two sentences of the story",
   "sections": [
     { "title": "short part name", "content": ["a paragraph of narration"], "duration": 60 }
   ],
-  "cta": "one closing question to the viewer",
+  "cta": "one closing question to the viewer, tied to the title",
+  "factsToCheck": ["each real-world fact the narration states, in one sentence"],
   "claims": []
 }
 
-Topic: ${strategy.topic}
-Angle: ${strategy.angle}
+Premise: ${strategy.topic} (if it carries an explanatory subtitle, ignore that: this is a story, not an explainer)
 Audience: ${strategy.targetAudience}
-Voice: ${strategy.brandVoice || 'vivid, warm and a little funny'}
+Voice, for tone only: ${strategy.brandVoice || 'vivid, warm and a little funny'}. The narration never says what is speculation or fact, and never teaches a lesson.
 Constraints: ${strategy.channelConstraints || 'nothing graphic, sexual or hateful'}
 ${people}
 
+The unfair advantage has one clear rule, sayable in one breath, with a believable cost.
+Unless the premise says otherwise, set it in a working-class American neighbourhood.
+
+Before writing, choose one childhood pain, two or three ordinary objects or places that will pay off at the end, and one number or object that comes back at least five times.
+
+The shape, as a share of the running time:
+- 0-3%: one concrete, small, painful moment with one gut-punch detail. Show the pain through objects and actions and why it hurts "you". No greeting, no "imagine", no "in this video".
+- 3-5%: the impossible thing happens in your hands, and only then the premise and rule, in plain words. The fun starts at once.
+- 5-40%: ${wishes}. Each one reverses a specific pain from the first life, each is bigger than the last, and the circle of people it touches grows.
+- 40-60%: first cracks, then isolation: people want the power, not you. Use specific, absurd lists and counts. Near 60%, one single line says what having everything costs.
+- 60-90%: the cost comes to a head through a person you care about, and something is lost where it cannot be hidden.
+- 90-100%: the truth is told, someone comes back, every planted object pays off, and life ends up smaller and better.
+Invent your own events for the cracks, the cost and the loss. Do not default to someone discovering the secret, a friend being tested with money, or the power failing in front of a crowd.
+
 How to write it:
-- Second person, present tense: the viewer is "you" and lives it.
-- Open inside one concrete moment, with the premise clear within the first four sentences. No greeting, no "imagine", no "in this video".
-- Small scenes with specific places, objects, prices and short spoken lines. Show, do not explain.
-- A few named people who come back. Set up small details early and pay them off at the end.
-- Each part raises the stakes: the fun, then what it costs, then a crisis, then an ending that means something.
-- Plain short sentences that sound good read aloud. About ${words} words of narration in total, in at most 8 sections.
-- Original story and names. Do not retell an existing video, book or film.`;
+- Second person, present tense: the viewer is "you" and lives it. Compare with "the first time around" at key moments.
+- Short declarative sentences, one image each, that sound good read aloud. Specific names, places and prices.
+- Deadpan jokes inside lists and counts. Dialogue only for lines that land; repeat one of them later with a changed meaning.
+- Include ${facts} that fit the story, spoken lightly. Use only facts you are certain of, never invent a number, and list each one in factsToCheck.
+- About ${words} words of narration in total, in at most 8 sections.
+- No em dash characters and no stock phrases.
+- Original story and names. Never retell or borrow scenes or lines from an existing video, book or film.`;
   }
 
   parseAIJsonResponse(response) {

@@ -44,6 +44,7 @@ class SystemTest {
       { name: 'Character Story Video', test: () => this.testCharacterStory() },
       { name: 'AI Settings', test: () => this.testAISettings() },
       { name: 'Spending Ledger', test: () => this.testSpendingLedger() },
+      { name: 'Script and Voiceover Checks', test: () => this.testScriptDraft() },
       { name: 'DarkzSEO Discoverability Preflight', test: () => this.testDiscoverabilityPreflight() },
       { name: 'Open Issue Regressions', test: () => this.testOpenIssueRegressions() },
       { name: 'Reported Issue Fixes (#63, #65, #66)', test: () => this.testReportedIssueFixes() },
@@ -1684,6 +1685,33 @@ class SystemTest {
     }
   }
 
+  async testScriptDraft() {
+    const { draftOf, applyDraft } = require('./utils/script-draft');
+    const { GenerationRecoveryService } = require('./utils/generation-recovery-service');
+    const script = {
+      title: 'Old', hook: { text: 'Start.' }, callToAction: { subscribe: 'Subscribe.', like: 'Like.' },
+      mainContent: { sections: [{ title: 'One', content: ['First line.', 'Second line.'] }] }
+    };
+    const edited = applyDraft(script, { title: 'New', sections: [{ title: 'One', text: 'Changed.\n\nAlso this.' }], closing: 'Bye.' });
+    if (edited.title !== 'New' || edited.mainContent.sections[0].content.join('|') !== 'Changed.|Also this.' || edited.hook.text !== 'Start.') {
+      throw new Error('Edits to the script were not applied');
+    }
+    if (draftOf(edited).closing !== 'Bye.' || script.title !== 'Old') throw new Error('The closing or the original script is wrong');
+    let refused = false;
+    try {
+      applyDraft(script, { sections: [{ title: 'One', text: '  ' }] });
+    } catch (_error) {
+      refused = true;
+    }
+    if (!refused) throw new Error('An empty section was accepted');
+    const recovery = new GenerationRecoveryService({});
+    const done = stages => stages.map(stage => ({ stage, status: 'completed' }));
+    if (recovery.resumePoint(done(['strategy', 'script'])) !== 'thumbnail') throw new Error('A job without review gained a voiceover stage');
+    if (recovery.resumePoint([...done(['strategy', 'script']), { stage: 'voiceover', status: 'failed' }]) !== 'voiceover') {
+      throw new Error('A failed voiceover is not where the job resumes');
+    }
+  }
+
   async testSpendingLedger() {
     const spend = require('./utils/spend');
     const fs = require('fs').promises;
@@ -1771,11 +1799,13 @@ class SystemTest {
           hook: 'You wake up and the money is already there.',
           sections: [{ title: 'The hallway', content: [sentence.repeat(2)], duration: 20 }],
           cta: 'What would you do first?',
+          factsToCheck: ['Honey keeps for years.'],
           claims: []
         })
       };
       const script = await writer.generateScript({ topic: 'money', contentType: 'Whatif', angle: 'story', keywords: [] });
       if (script.thumbnailText !== 'it is all yours?!') throw new Error('The thumbnail line was lost');
+      if (script.factsToCheck?.[0] !== 'Honey keeps for years.' || script.claims.length) throw new Error('A story fact was lost or blocks approval');
 
       await db.setSetting('channel_character', 'Ollie, a round orange fox in a teal hoodie');
       await fs.mkdir(path.join(directory, 'channel-assets'));

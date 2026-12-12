@@ -526,6 +526,28 @@
     </main>
   </div>
 
+  <dialog id="draft-dialog" class="dialog draft-dialog" aria-labelledby="draft-heading">
+    <form id="draft-form">
+      <div class="dialog-heading"><div><h2 id="draft-heading">Check the script</h2><p id="draft-length" class="panel-note"></p></div><button type="button" class="close-button" aria-label="Close" data-close>×</button></div>
+      <p id="draft-note" class="callout"></p>
+      <div id="draft-facts" hidden><strong>Check these facts</strong><ul></ul></div>
+      <div id="draft-voice" hidden>
+        <audio id="draft-audio" controls></audio>
+        <button type="button" class="button secondary small" data-draft="revoice">Make voiceover again</button>
+      </div>
+      <label><span>Title</span><input id="draft-title" maxlength="100"></label>
+      <label><span>Opening line</span><textarea id="draft-hook" rows="2"></textarea></label>
+      <div id="draft-sections"></div>
+      <label><span>Closing words</span><textarea id="draft-closing" rows="2"></textarea></label>
+      <div class="form-actions draft-actions">
+        <button type="button" class="button primary" id="draft-next" data-draft="next">Create voiceover</button>
+        <button type="button" class="button secondary" data-draft="save">Save</button>
+        <button type="button" class="button ghost" data-draft="rewrite">Rewrite script</button>
+        <button type="button" class="button ghost" data-draft="discard">Discard</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="generate-dialog" class="dialog" aria-label="Create video">
     <form id="generate-form" method="dialog">
       <div class="dialog-heading"><div><h2>Create a video</h2></div><button type="button" class="close-button" aria-label="Close" data-close>×</button></div>
@@ -547,8 +569,8 @@
         <label><span>Caption style</span><select name="captionStyle"><option value="kinetic-pop">Kinetic Pop (Shorts)</option><option value="karaoke-bold">Karaoke Bold</option><option value="clean-bottom">Clean Editorial</option><option value="classic-srt">Classic SRT</option></select></label>
         <label><span>Local motion</span><select name="motionEffect"><option value="kenburns" selected>Ken Burns zoom &amp; pan</option><option value="static">Static crossfade</option></select></label>
       </div>
-      <p id="generation-note" class="callout">Follow progress in Overview. You can cancel between stages.</p>
-      <div class="form-actions"><button type="submit" class="button primary">Start generation</button><button type="button" class="button ghost" data-close>Cancel</button></div>
+      <p id="generation-note" class="callout">You check the script first, then the voiceover. The video is only made when you press Generate.</p>
+      <div class="form-actions"><button type="submit" class="button primary">Write script</button><button type="button" class="button ghost" data-close>Cancel</button></div>
     </form>
   </dialog>
 
@@ -598,6 +620,7 @@
   <script src="/characters.js" defer></script>
   <script src="/ai-settings.js" defer></script>
   <script src="/spending.js" defer></script>
+  <script src="/draft.js" defer></script>
   <script src="/enhance.js" defer></script>
 </body>
 </html>

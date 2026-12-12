@@ -3,6 +3,7 @@ const fs = require('fs').promises;
 const GENERATION_STAGES = [
   'strategy',
   'script',
+  'voiceover',
   'thumbnail',
   'seo',
   'production',
@@ -79,6 +80,7 @@ class GenerationRecoveryService {
     if (!artifact || typeof artifact !== 'object') return false;
     if (stage === 'strategy') return Boolean(artifact.topic);
     if (stage === 'script') return Boolean(artifact.title && (artifact.fullScript || artifact.mainContent));
+    if (stage === 'voiceover') return this.validatePathArtifact(artifact.path);
     if (stage === 'thumbnail') return this.validatePathArtifact(artifact.path);
     if (stage === 'seo') return Boolean(artifact.title && artifact.description && Array.isArray(artifact.tags));
     if (stage === 'production') {
@@ -117,7 +119,8 @@ class GenerationRecoveryService {
 
   resumePoint(checkpoints = []) {
     const byStage = new Map(checkpoints.map(checkpoint => [checkpoint.stage, checkpoint]));
-    return GENERATION_STAGES.find(stage => byStage.get(stage)?.status !== 'completed') || 'quality_review';
+    // Only a video that is checked step by step has a separate voiceover stage.
+    return GENERATION_STAGES.find(stage => byStage.get(stage)?.status !== 'completed' && (stage !== 'voiceover' || byStage.has(stage))) || 'quality_review';
   }
 
   async resetFrom(jobId, requestedStage) {
