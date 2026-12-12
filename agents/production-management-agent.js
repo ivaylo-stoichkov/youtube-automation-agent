@@ -317,7 +317,10 @@ class ProductionManagementAgent {
       const { script } = productionData;
       
       // A channel with its own character gets a picture for every few seconds of narration.
-      const character = await story.loadCharacter(this.db, this.resolveDataRoot());
+      let character = await story.loadCharacter(this.db, this.resolveDataRoot());
+      // Animation needs a picture per few sentences, with or without a channel character.
+      const videoType = productionData.strategy?.requestedVideoType;
+      if (!character && videoType && videoType !== 'still') character = { description: '', image: null };
       if (character) return await this.generateStoryPictures(productionData, character);
 
       // Generate visual assets using DALL-E
@@ -358,9 +361,8 @@ class ProductionManagementAgent {
     const shown = await story.describeBeats(writer, beats, script.title, character, this.logger);
     const files = await story.makePictures(
       this.aiVideoGenerator,
-      shown.map(description => story.picturePrompt(description, character, profile.visual_style)),
+      shown.map((description, index) => story.picturePrompt(description, character, profile.visual_style, beats[index].text)),
       path.join(this.resolveDataRoot(), 'assets', productionData.id),
-      character,
       this.logger
     );
     beats.forEach((beat, index) => Object.assign(beat, { imagePath: files[index], prompt: shown[index] }));
@@ -630,7 +632,20 @@ class ProductionManagementAgent {
       // Use AI Video Generator to create the final video
       const beats = productionData.assets.video?.beats;
       const timed = narrationReady && beats?.every(beat => beat.duration);
-      if (timed) this.aiVideoGenerator.lastVideoResult = { requestedProvider: 'slideshow', actualProvider: 'slideshow', model: 'local-ffmpeg', scenes: [] };
+      if (timed) {
+        const animation = await story.animateBeats(
+          this.aiVideoGenerator,
+          beats,
+          productionData.strategy?.requestedVideoType,
+          path.join(this.resolveDataRoot(), 'assets', productionData.id),
+          this.logger
+        );
+        productionData.assets.video.animation = animation;
+        // Animated footage is AI video, which YouTube expects to be declared.
+        this.aiVideoGenerator.lastVideoResult = animation.made
+          ? { requestedProvider: 'gemini', actualProvider: 'gemini', model: this.aiVideoGenerator.geminiVideoModel(), scenes: [] }
+          : { requestedProvider: 'slideshow', actualProvider: 'slideshow', model: 'local-ffmpeg', scenes: [] };
+      }
       const producedPath = timed ? await story.renderVideo(this.aiVideoGenerator, beats, productionData.assets.audio.path, finalVideoPath, {
         motionEffect: productionData.motionEffect || await this.db.getSetting?.('video_motion_effect')
       }) : await this.aiVideoGenerator.generateVideo(

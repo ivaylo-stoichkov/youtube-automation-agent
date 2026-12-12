@@ -36,6 +36,7 @@
     <symbol id="i-analytics" viewBox="0 0 24 24"><path d="M3.5 20.5h17"/><path d="M6.5 20V11M11 20V4.5M15.5 20v-7M20 20V8.5"/></symbol>
     <symbol id="i-engagement" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 01-9.1 8.4 9 9 0 01-3.8-.9L3 20l1-4.9A8.4 8.4 0 1121 11.5z"/><path d="M8 10h8M8 13.5h5"/></symbol>
     <symbol id="i-assets" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.8" cy="8.8" r="1.8"/><path d="m4 18 5.5-5.5 3.5 3.5 3-3 4.5 4.5"/></symbol>
+    <symbol id="i-characters" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></symbol>
     <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6.4-6.4"/></symbol>
     <symbol id="i-readiness" viewBox="0 0 24 24"><path d="M12 2.8l7.5 3v6c0 4.8-3.2 8.2-7.5 9.4-4.3-1.2-7.5-4.6-7.5-9.4v-6z"/><path d="M8.8 12.2l2.3 2.3 4.4-4.6"/></symbol>
   </svg>
@@ -63,6 +64,7 @@
         <button class="nav-item" data-view="engagement"><svg class="icon" aria-hidden="true"><use href="#i-engagement"/></svg><span>Engagement</span></button>
         <p class="sidebar-label">Manage</p>
         <button class="nav-item" data-view="portfolio"><svg class="icon" aria-hidden="true"><use href="#i-portfolio"/></svg><span>Channels</span><b id="portfolio-badge" class="badge hidden"></b></button>
+        <button class="nav-item" data-view="characters"><svg class="icon" aria-hidden="true"><use href="#i-characters"/></svg><span>Characters</span></button>
         <button class="nav-item" data-view="assets"><svg class="icon" aria-hidden="true"><use href="#i-assets"/></svg><span>Channel assets</span></button>
         <button class="nav-item" data-view="readiness"><svg class="icon" aria-hidden="true"><use href="#i-readiness"/></svg><span>Readiness</span></button>
         <button class="nav-item" data-view="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Channel setup</span></button>
@@ -378,16 +380,29 @@
         <p class="callout readiness-policy">A recorded blocking failure stops autonomous generation and publishing until a later run passes. An unverified or stale result remains visible but does not interrupt manual work.</p>
       </section>
 
-      <section id="assets-view" class="view">
-        <article class="panel settings-form asset-character">
-          <div class="panel-heading"><div><p class="eyebrow">Every video</p><h2>Channel character</h2></div></div>
-          <p class="panel-note">With a character saved, each new video gets a picture every few seconds with this character in it. That is many more billed pictures than before.</p>
-          <div class="asset-character-row">
-            <label><span>What the character looks like</span><textarea id="asset-character" rows="5" maxlength="600" placeholder="Head shape, hair, eyes, colours and the clothes it always wears"></textarea><small>Clear the box to go back to ordinary videos.</small></label>
-            <img id="asset-character-image" alt="Channel character" hidden>
+      <section id="characters-view" class="view">
+        <article class="panel settings-form character-new">
+          <div class="panel-heading"><div><p class="eyebrow">New</p><h2>Create a character</h2></div></div>
+          <p class="panel-note">With a main character, each new video gets a picture every few seconds with that character in it. That is many more billed pictures than without one.</p>
+          <label><span>Name</span><input id="character-name" maxlength="30" placeholder="Nana Pim"></label>
+          <label><span>What they look like</span><textarea id="character-description" rows="4" maxlength="600" placeholder="Head shape, hair, eyes, colours and the clothes they always wear"></textarea></label>
+          <label><span>Your own pictures (optional)</span><input id="character-file" type="file" accept="image/png,image/jpeg,image/webp" multiple><small>Up to 4. The character is drawn from them. Only use pictures of yourself or characters you have the rights to.</small></label>
+          <ul id="character-pictures" class="character-pictures"></ul>
+          <div class="form-actions">
+            <button type="button" class="button secondary small" id="character-describe">Write the description</button>
+            <button type="button" class="button primary small" id="character-draw">Draw character</button>
+            <button type="button" class="button ghost small" id="character-keep" hidden>Use my picture as it is</button>
           </div>
-          <div class="form-actions"><button type="button" class="button secondary small" data-asset-character>Draw the character</button></div>
         </article>
+        <article class="panel">
+          <div class="panel-heading"><div><p class="eyebrow">This channel</p><h2>Your characters</h2></div></div>
+          <p class="panel-note">The main character is "you" in What If stories and appears on thumbnails. Supporting cast are drawn in when a story names them.</p>
+          <ul id="character-list" class="character-list"></ul>
+        </article>
+      </section>
+
+      <section id="assets-view" class="view">
+        <p class="panel-note asset-character-link">The people drawn into your videos are on the <a href="#characters" data-go="characters">Characters page</a>.</p>
         <article class="panel">
           <div class="panel-heading"><div><p class="eyebrow">YouTube channel art</p><h2>Pictures</h2></div></div>
           <p class="panel-note">Made from your channel profile with your image key, which is billed for each picture. Download it, then upload it in YouTube Studio under Customisation.</p>
@@ -431,6 +446,7 @@
             <label><span>AI text model override <small>(optional)</small></span><input name="aiTextModel" maxlength="120" placeholder="Uses provider default"><small id="text-provider-status">Text provider is resolved from your configured keys.</small></label>
             <label><span>Narration (TTS) provider</span><select name="ttsProvider"><option value="auto">Automatic · ordered fallback</option><option value="local">Prefer 100% local TTS first</option><option value="elevenlabs">ElevenLabs (Eleven v4)</option><option value="gemini">Google Gemini TTS</option><option value="openai">OpenAI TTS</option><option value="local_tts">Kokoro / Local OpenAI TTS</option><option value="edge_tts">Edge-TTS CLI</option><option value="piper">Piper Local TTS</option></select><small id="tts-provider-status">Falls back automatically across configured real TTS providers.</small></label>
             <label><span>Preferred TTS voice <small>(optional)</small></span><input name="ttsVoice" maxlength="120" placeholder="e.g., Kore, af_heart, en-US-AndrewNeural"></label>
+            <label><span>Default video type</span><select name="defaultVideoType"><option value="still">Still pictures (cheapest)</option><option value="opening">Animated first 30 seconds (about $2 extra)</option><option value="animated">Fully animated (about $4 extra per minute)</option></select></label>
             <label><span>Default video length</span><select name="defaultVideoLength"><option value="short">Short · 2–4 min</option><option value="medium">Medium · 8–12 min</option><option value="long">Long · 15–20 min</option></select></label>
             <label><span>Default caption style</span><select name="defaultCaptionStyle"><option value="clean-bottom">Clean Editorial</option><option value="kinetic-pop">Kinetic Pop (Shorts)</option><option value="karaoke-bold">Karaoke Bold</option><option value="classic-srt">Classic SRT</option></select></label>
             <label><span>Default local motion</span><select name="videoMotionEffect"><option value="kenburns">Ken Burns zoom &amp; pan</option><option value="static">Static crossfade</option></select></label>
@@ -465,6 +481,7 @@
       <div class="form-grid two">
         <label><span>Format</span><select name="style"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option><option value="whatif">What If story</option></select></label>
         <label><span>Length</span><select name="length"><option value="short">Short · 2–4 min</option><option value="medium" selected>Medium · 8–12 min</option><option value="long">Long · 15–20 min</option></select></label>
+        <label class="full-row"><span>Video type</span><select name="videoType"><option value="still">Still pictures (cheapest)</option><option value="opening">Animated first 30 seconds (about $2 extra)</option><option value="animated">Fully animated (about $4 extra per minute)</option></select><small>Animation uses Gemini video, billed by the second.</small></label>
         <label><span>Caption style</span><select name="captionStyle"><option value="kinetic-pop">Kinetic Pop (Shorts)</option><option value="karaoke-bold">Karaoke Bold</option><option value="clean-bottom">Clean Editorial</option><option value="classic-srt">Classic SRT</option></select></label>
         <label><span>Local motion</span><select name="motionEffect"><option value="kenburns" selected>Ken Burns zoom &amp; pan</option><option value="static">Static crossfade</option></select></label>
       </div>
@@ -510,6 +527,7 @@
 
   <script src="/app.js" defer></script>
   <script src="/assets.js" defer></script>
+  <script src="/characters.js" defer></script>
   <script src="/enhance.js" defer></script>
 </body>
 </html>

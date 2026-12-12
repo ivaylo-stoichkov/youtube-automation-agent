@@ -1710,9 +1710,26 @@ class SystemTest {
       const script = await writer.generateScript({ topic: 'money', contentType: 'Whatif', angle: 'story', keywords: [] });
       if (script.thumbnailText !== 'it is all yours?!') throw new Error('The thumbnail line was lost');
 
-      await db.setSetting('channel_character', 'A round orange fox in a teal hoodie');
+      await db.setSetting('channel_character', 'Ollie, a round orange fox in a teal hoodie');
       await fs.mkdir(path.join(directory, 'channel-assets'));
       await fs.writeFile(path.join(directory, 'channel-assets', 'character.png'), 'reference');
+
+      // The old single character moves into the list, then gets a supporting cast.
+      const { CharactersService } = require('./utils/characters-service');
+      const characters = new CharactersService(db, path.join(directory, 'channel-assets'));
+      const [ollie] = await characters.list();
+      if (ollie.name !== 'Ollie' || ollie.role !== 'main' || !ollie.imageVersion) throw new Error('The saved character was not carried over');
+      const artist = { generateImage: async (_prompt, imagePath) => sharp({ create: { width: 64, height: 64, channels: 3, background: '#fff' } }).png().toFile(imagePath) };
+      const nana = await characters.create({ name: 'Nana Pim', description: 'A kind old woman' }, artist);
+      if (nana.role !== 'cast') throw new Error('A second character took over as the main one');
+      const trio = await story.loadCharacter(db, directory);
+      if (story.picturePrompt('Nana Pim waves', trio, '').references.length !== 2 || story.picturePrompt('An empty street', trio, '').references.length !== 1) {
+        throw new Error('The wrong characters were attached to a picture');
+      }
+      await characters.update(nana.id, { role: 'main' });
+      if ((await characters.list()).filter(item => item.role === 'main').length !== 1) throw new Error('Two characters are the main one');
+      await characters.remove(nana.id);
+      if ((await characters.list())[0].role !== 'main') throw new Error('No main character after deleting it');
 
       const production = new ProductionManagementAgent(db, {}, { dataRoot: directory });
       for (const name of ['audio', 'captions', 'videos', 'assets', 'production']) {
@@ -1721,7 +1738,7 @@ class SystemTest {
       const generator = production.aiVideoGenerator;
       const pictures = [];
       generator.generateImage = async (prompt, imagePath, options = {}) => {
-        pictures.push({ prompt, reference: options.referenceImage });
+        pictures.push({ prompt, reference: options.referenceImages?.length });
         await sharp({ create: { width: 640, height: 360, channels: 3, background: '#2a9' } }).png().toFile(imagePath);
       };
       generator.generateThumbnail = async () => ({ simulated: true });
@@ -1731,8 +1748,14 @@ class SystemTest {
         return audioPath;
       };
 
+      let clips = 0;
+      generator.animateImage = async (_prompt, _imagePath, outputPath) => {
+        clips += 1;
+        await runFFmpeg(['-y', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=24:duration=1', '-pix_fmt', 'yuv420p', outputPath]);
+      };
+
       const beats = story.splitIntoBeats(script);
-      const productionData = { id: 'story-test', script, assets: {}, timeline: {}, estimatedDuration: '1 minute' };
+      const productionData = { id: 'story-test', strategy: { requestedVideoType: 'animated' }, script, assets: {}, timeline: {}, estimatedDuration: '1 minute' };
       await production.generateVideoContent(productionData);
       await production.generateAudioNarration(productionData);
       await production.generateCaptions(productionData);
@@ -1749,6 +1772,13 @@ class SystemTest {
       const manifest = require('./utils/scene-repair-service').buildInitialSceneManifest(productionData, {});
       const scenes = manifest.scenes || manifest;
       if (scenes.length !== beats.length) throw new Error('The scene list does not match the pictures');
+      if (clips !== beats.length || scenes.some(scene => scene.assetType !== 'video') || !productionData.containsSyntheticMedia) {
+        throw new Error('The animated video type did not animate and declare every picture');
+      }
+      const later = [{ duration: 20 }, { duration: 20 }, { duration: 20 }].map(item => ({ ...item, text: 'x', imagePath: 'x' }));
+      const opening = await story.animateBeats(generator, later, 'opening', path.join(directory, 'opening'));
+      const none = await story.animateBeats(generator, later, 'still', path.join(directory, 'still'));
+      if (opening.made !== 2 || none.made !== 0) throw new Error(`Wrong pictures were animated: ${opening.made}, ${none.made}`);
     } finally {
       await db.close?.();
       await fs.rm(directory, { recursive: true, force: true }).catch(() => {});

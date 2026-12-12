@@ -4,6 +4,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const { runFFmpeg, getMediaDuration } = require('./ffmpeg');
 const { scriptScenes } = require('./scene-repair-service');
+const { CharactersService } = require('./characters-service');
 
 // About eight seconds of narration.
 const BEAT_WORDS = 22;
@@ -11,6 +12,10 @@ const BEAT_WORDS = 22;
 const NARRATION_CHARS = 1200;
 const PICTURES_AT_ONCE = 4;
 const FPS = 30;
+// The video types: pictures only, a moving start, or every picture animated.
+const VIDEO_TYPES = ['still', 'opening', 'animated'];
+const OPENING_SECONDS = 30;
+const CLIPS_AT_ONCE = 3;
 
 const wordCount = text => String(text).split(/\s+/).filter(Boolean).length;
 
@@ -18,12 +23,19 @@ function characterDirectory(dataRoot) {
   return path.join(dataRoot, 'channel-assets');
 }
 
-// Returns null when the channel has no character, which leaves videos as they were.
+// The main character with the supporting cast, or null when the channel has no
+// main character, which leaves videos as they were.
 async function loadCharacter(db, dataRoot) {
-  const description = String(await db.getSetting?.('channel_character') || '').trim();
-  if (!description) return null;
-  const image = await fs.readFile(path.join(characterDirectory(dataRoot), 'character.png')).catch(() => null);
-  return { description, image };
+  const service = new CharactersService(db, characterDirectory(dataRoot));
+  const list = await service.all();
+  const withImage = async item => ({
+    name: item.name,
+    description: item.description,
+    image: await fs.readFile(service.imagePath(item.id)).catch(() => null)
+  });
+  const main = list.find(item => item.role === 'main');
+  if (!main) return null;
+  return { ...await withImage(main), cast: await Promise.all(list.filter(item => item.role === 'cast').map(withImage)) };
 }
 
 function splitIntoBeats(script) {
@@ -57,8 +69,7 @@ async function describeBeats(textService, beats, title, character, logger) {
   for (let start = 0; start < beats.length; start += 25) {
     const batch = beats.slice(start, start + 25);
     const prompt = `You are planning the pictures for a narrated video called "${title}".
-The main character, who is "you" in the narration: ${character.description}
-For each numbered line, describe one still picture showing that moment: who is in it, what they are doing, their expression, the place and the important object. Keep other recurring people and places looking the same every time by repeating their appearance. At most 45 words each. No text, letters or numbers in the picture.
+${character.description ? `The main character${character.name ? `, ${character.name}` : ''}, who is "you" in the narration: ${character.description}\n` : ''}${character.cast?.length ? `Other recurring characters, to be named in a description whenever they appear: ${character.cast.map(item => `${item.name} (${item.description})`).join('; ')}\n` : ''}For each numbered line, describe one still picture showing that moment: who is in it, what they are doing, their expression, the place and the important object. Keep other recurring people and places looking the same every time by repeating their appearance. At most 45 words each. No text, letters or numbers in the picture.
 Return only a JSON array of ${batch.length} strings, in order.
 
 Story so far: ${beats.slice(Math.max(0, start - 8), start).map(beat => beat.text).join(' ') || '(start)'}
@@ -77,18 +88,28 @@ ${batch.map((beat, index) => `${index + 1}. ${beat.text}`).join('\n')}`;
   return shown;
 }
 
-function picturePrompt(description, character, visualStyle) {
-  return [
-    character.image ? 'The attached image is the main character. Draw exactly the same character: same head, hair, face, colours and clothes, only the pose, expression and age may change.' : '',
-    `Main character: ${character.description}`,
-    `Scene: ${description}`,
-    visualStyle ? `Art style: ${visualStyle}` : '',
-    'One clear 16:9 cartoon illustration filling the whole frame. No text, captions, letters or watermarks.'
-  ].filter(Boolean).join('\n');
+// Only the characters in the moment are attached, or every picture fills up with all of them.
+function picturePrompt(description, character, visualStyle, narration = '') {
+  const moment = `${description} ${narration}`;
+  const present = (character.cast || []).filter(item =>
+    new RegExp(`\\b${item.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(moment));
+  const shown = [character, ...present].filter(item => item.image);
+  const attached = shown.map((item, index) => `Attached image ${index + 1} is ${item.name || 'the main character'}.`);
+  return {
+    references: shown.map(item => item.image),
+    prompt: [
+      shown.length ? `${attached.join(' ')} Draw exactly the same characters: same head, hair, face, colours and clothes, only the pose, expression and age may change.` : '',
+      character.description ? `Main character: ${character.description}` : '',
+      ...present.map(item => `${item.name}: ${item.description}`),
+      `Scene: ${description}`,
+      visualStyle ? `Art style: ${visualStyle}` : '',
+      'One clear 16:9 cartoon illustration filling the whole frame. No text, captions, letters or watermarks.'
+    ].filter(Boolean).join('\n')
+  };
 }
 
 // A picture that fails repeats the one before it, so one refusal does not lose the video.
-async function makePictures(generator, prompts, directory, character, logger) {
+async function makePictures(generator, prompts, directory, logger) {
   await fs.mkdir(directory, { recursive: true });
   const files = prompts.map((_prompt, index) => path.join(directory, `picture_${String(index).padStart(3, '0')}.png`));
   const made = new Array(prompts.length).fill(null);
@@ -97,10 +118,11 @@ async function makePictures(generator, prompts, directory, character, logger) {
       made[index] = files[index];
       return;
     }
-    const options = { aspectRatio: '16:9', referenceImage: character.image };
+    const { prompt, references } = prompts[index];
+    const options = { aspectRatio: '16:9', referenceImages: references };
     try {
-      await generator.generateImage(prompts[index], files[index], options)
-        .catch(() => generator.generateImage(prompts[index], files[index], options));
+      await generator.generateImage(prompt, files[index], options)
+        .catch(() => generator.generateImage(prompt, files[index], options));
       made[index] = files[index];
     } catch (error) {
       // Nothing to fall back on: stop before paying for anything else.
@@ -153,6 +175,52 @@ async function narrate(generator, beats, audioPath, measure = getMediaDuration) 
   }
 }
 
+// Turns pictures into moving clips. A clip that fails leaves its still picture in place.
+async function animateBeats(generator, beats, videoType, directory, logger) {
+  let start = 0;
+  const wanted = beats.filter(beat => {
+    const opening = start < OPENING_SECONDS;
+    start += beat.duration;
+    return videoType === 'animated' || (videoType === 'opening' && opening);
+  });
+  const result = { requested: wanted.length, made: 0, error: null };
+  if (!wanted.length) return result;
+  await fs.mkdir(directory, { recursive: true });
+
+  const animate = async beat => {
+    const file = path.join(directory, `motion_${String(beats.indexOf(beat)).padStart(3, '0')}.mp4`);
+    if (!await fs.stat(file).then(stat => stat.size > 0).catch(() => false)) {
+      const prompt = [
+        'Animate this illustration as smooth 2D cartoon animation. Keep the characters, art style and setting exactly as drawn.',
+        `What happens: ${beat.prompt || beat.text}`,
+        'The characters move naturally, blink and react, with a gentle camera move. One continuous shot. No speech, no music, no new text.'
+      ].join('\n');
+      const seconds = Math.min(10, Math.max(3, Math.ceil(beat.duration)));
+      await generator.animateImage(prompt, beat.imagePath, file, seconds);
+    }
+    beat.videoPath = file;
+    result.made += 1;
+  };
+  const attempt = async beat => {
+    try {
+      await animate(beat).catch(() => animate(beat));
+      return true;
+    } catch (error) {
+      result.error = error.message;
+      logger?.warn(`Animation failed, keeping the still picture: ${error.message}`);
+      return false;
+    }
+  };
+
+  // If the first clip cannot be made (no paid access, for one), the rest will not be either.
+  if (!await attempt(wanted[0])) return result;
+  let next = 1;
+  await Promise.all(Array.from({ length: CLIPS_AT_ONCE }, async () => {
+    while (next < wanted.length) await attempt(wanted[next++]);
+  }));
+  return result;
+}
+
 async function renderVideo(generator, beats, audioPath, outputPath, options = {}) {
   const work = `${outputPath}.parts`;
   await fs.mkdir(work, { recursive: true });
@@ -165,10 +233,13 @@ async function renderVideo(generator, beats, audioPath, outputPath, options = {}
       const frames = Math.max(1, Math.round(end * FPS) - Math.round(start * FPS));
       start = end;
       const clip = path.join(work, `clip_${String(index).padStart(3, '0')}.mp4`);
-      const filter = options.motionEffect === 'static'
+      // A moving clip shorter than its narration holds its last frame. Its own sound is dropped.
+      const filter = beat.videoPath
+        ? `[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=${FPS},tpad=stop_mode=clone:stop_duration=${Math.ceil(frames / FPS)},setsar=1,format=yuv420p[s0]`
+        : options.motionEffect === 'static'
         ? `[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,loop=loop=${frames}:size=1,fps=${FPS},format=yuv420p[s0]`
         : generator.buildKenBurnsFilter(0, frames, 1920, 1080, index);
-      await runFFmpeg(['-y', '-i', beat.imagePath, '-filter_complex', filter, '-map', '[s0]',
+      await runFFmpeg(['-y', '-i', beat.videoPath || beat.imagePath, '-filter_complex', filter, '-map', '[s0]',
         '-frames:v', String(frames), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', clip]);
       clips.push(clip);
     }
@@ -191,5 +262,7 @@ module.exports = {
   picturePrompt,
   makePictures,
   narrate,
-  renderVideo
+  animateBeats,
+  renderVideo,
+  VIDEO_TYPES
 };

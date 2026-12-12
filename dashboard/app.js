@@ -1007,6 +1007,7 @@ function populateSettings(profile = {}, settings = {}, providers = [], system = 
     ttsProvider: settings.tts_provider || 'auto',
     ttsVoice: settings.tts_voice || '',
     defaultVideoLength: settings.default_video_length || 'medium',
+    defaultVideoType: settings.default_video_type || 'still',
     defaultCaptionStyle: settings.default_caption_style || 'clean-bottom',
     videoMotionEffect: settings.video_motion_effect || 'kenburns',
     videoProvider: settings.video_provider || 'slideshow',
@@ -1060,7 +1061,8 @@ const viewDescriptions = {
   engagement: 'Review comments, replies and audience requests.',
   readiness: 'Check providers and publishing requirements before a run.',
   settings: 'Set your brand voice, approval rules and production defaults.',
-  assets: 'Make the pictures and text for your YouTube channel page.'
+  assets: 'Make the pictures and text for your YouTube channel page.',
+  characters: 'Create the recurring people drawn into your videos.'
 };
 
 function renderViewContext() {
@@ -2223,6 +2225,7 @@ $('#generate-button').addEventListener('click', () => {
   if (!form.dataset.dirty && settings.default_video_length) {
     form.elements.length.value = settings.default_video_length;
   }
+  if (!form.dataset.dirty) form.elements.videoType.value = settings.default_video_type || 'still';
   if (!form.dataset.dirty && settings.default_caption_style) {
     form.elements.captionStyle.value = settings.default_caption_style;
   }
@@ -2355,6 +2358,7 @@ $('#generate-form').addEventListener('submit', async event => {
     length: values.length || 'medium',
     captionStyle: values.captionStyle || undefined,
     motionEffect: values.motionEffect || undefined,
+    videoType: values.videoType || undefined,
     recipeId: values.recipeId || undefined,
     ...(ui.ingestedContext ? { strategyContext: ui.ingestedContext } : {})
   };
@@ -2856,6 +2860,7 @@ $('#profile-form').addEventListener('submit', async event => {
       tts_provider: values.ttsProvider || 'auto',
       tts_voice: values.ttsVoice || '',
       default_video_length: values.defaultVideoLength || 'medium',
+      default_video_type: values.defaultVideoType || 'still',
       default_caption_style: values.defaultCaptionStyle || 'clean-bottom',
       video_motion_effect: values.videoMotionEffect || 'kenburns',
       video_provider: values.videoProvider,

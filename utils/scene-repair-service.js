@@ -91,9 +91,10 @@ function buildInitialSceneManifest(production = {}, providerResult = {}) {
   return blueprints.map((scene, position) => {
     const generatedScene = generated.find(item => String(item.label || '').toLowerCase() === scene.label.toLowerCase()) || generated[position];
     const imagePath = beats?.[position]?.imagePath || visualAssets[position % Math.max(1, visualAssets.length)] || null;
-    const assetPath = generatedScene?.path || imagePath;
-    const assetType = generatedScene?.path ? 'video' : imagePath ? 'image' : 'missing';
-    const provider = generatedScene?.provider || (assetType === 'image' ? 'image-provider' : providerResult.actualProvider || 'slideshow');
+    const motionPath = beats?.[position]?.videoPath || null;
+    const assetPath = motionPath || generatedScene?.path || imagePath;
+    const assetType = motionPath || generatedScene?.path ? 'video' : imagePath ? 'image' : 'missing';
+    const provider = motionPath ? 'gemini' : generatedScene?.provider || (assetType === 'image' ? 'image-provider' : providerResult.actualProvider || 'slideshow');
     return {
       id: `scene_${crypto.randomUUID()}`,
       position,
@@ -118,7 +119,7 @@ function buildInitialSceneManifest(production = {}, providerResult = {}) {
       locked: false,
       rightsConfirmed: true,
       provenanceSourceIds: [],
-      containsSyntheticMedia: Boolean(generatedScene?.path && !['slideshow', 'simulation'].includes(provider)),
+      containsSyntheticMedia: Boolean(motionPath) || Boolean(generatedScene?.path && !['slideshow', 'simulation'].includes(provider)),
       estimatedCost: generatedScene?.path ? { unit: 'generated_seconds', amount: generatedScene.duration || 0, pricing: 'provider-priced' } : {},
       actualCost: {}
     };

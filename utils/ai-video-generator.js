@@ -517,7 +517,7 @@ class AIVideoGenerator {
       providers.push({ name: 'Gemini', model: this.geminiImageModel(), run: () => this.generateGeminiImage(prompt, imagePath, options) });
     }
     // Only Gemini is given the character picture, so it goes first when there is one.
-    if (options.referenceImage) providers.sort((a, b) => (b.name === 'Gemini') - (a.name === 'Gemini'));
+    if (options.referenceImage || options.referenceImages?.length) providers.sort((a, b) => (b.name === 'Gemini') - (a.name === 'Gemini'));
     if (!providers.length) {
       throw new Error('No image generation provider configured');
     }
@@ -571,11 +571,13 @@ class AIVideoGenerator {
 
   async generateGeminiImage(prompt, imagePath, options = {}) {
     const model = this.geminiImageModel();
+    // Character pictures the new one has to match.
+    const references = options.referenceImages || (options.referenceImage ? [options.referenceImage] : []);
 
     const response = await this.gemini.models.generateContent({
       model,
-      contents: options.referenceImage
-        ? [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: options.referenceImage.toString('base64') } }, { text: prompt }] }]
+      contents: references.length
+        ? [{ role: 'user', parts: [...references.map(image => ({ inlineData: { mimeType: 'image/png', data: image.toString('base64') } })), { text: prompt }] }]
         : prompt,
       config: {
         responseModalities: ['IMAGE'],
@@ -1424,6 +1426,29 @@ class AIVideoGenerator {
     } catch (error) {
       this.logger.warn('Cleanup failed:', error.message);
     }
+  }
+
+  geminiVideoModel() {
+    return process.env.GEMINI_VIDEO_MODEL || 'gemini-omni-1.2-flash';
+  }
+
+  // Makes a short moving clip from one picture. Billed by the second.
+  async animateImage(prompt, imagePath, outputPath, seconds) {
+    if (!this.gemini?.interactions) throw new Error('Add a Gemini key to animate pictures');
+    const image = await fs.readFile(imagePath);
+    const interaction = await this.gemini.interactions.create({
+      model: this.geminiVideoModel(),
+      input: [
+        { type: 'image', data: image.toString('base64'), mime_type: image[0] === 0xff ? 'image/jpeg' : 'image/png' },
+        { type: 'text', text: prompt }
+      ],
+      response_format: { type: 'video', aspect_ratio: '16:9', duration: `${seconds}s` }
+    });
+    const video = interaction.output_video;
+    if (video?.data) await fs.writeFile(outputPath, Buffer.from(video.data, 'base64'));
+    else if (video?.uri) await this.gemini.files.download({ file: video.uri, downloadPath: outputPath });
+    else throw new Error('Gemini returned no video');
+    return outputPath;
   }
 
   async generateThumbnail(script, style = "ethereal", character = null) {

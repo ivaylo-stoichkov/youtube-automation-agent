@@ -40,17 +40,19 @@ class OperatorService {
 
     const topic = String(production.strategy?.topic || '').trim();
     if (topic) {
+      // Only videos that still exist count, so deleting the old one clears the advisory.
       const duplicates = await this.db.getRow(
-        `SELECT COUNT(*) AS count FROM content_strategies
-         WHERE lower(trim(topic)) = lower(trim(?))
-         AND created_at >= datetime('now', '-90 days')`,
-        [topic]
+        `SELECT COUNT(*) AS count FROM production_snapshots ps
+         JOIN productions p ON p.id = ps.production_id
+         WHERE lower(trim(json_extract(ps.strategy, '$.topic'))) = lower(trim(?))
+         AND p.id != ? AND p.created_at >= datetime('now', '-90 days')`,
+        [topic, production.id || '']
       );
-      const unique = Number(duplicates?.count || 0) <= 1;
+      const unique = !Number(duplicates?.count || 0);
       checks.push(this.check('duplicate_topic', unique,
         unique
           ? 'No duplicate topic detected in the last 90 days'
-          : 'This exact topic was already generated recently', false));
+          : 'Another video on this exact topic was made recently', false));
     }
 
     if (finalVideo?.path && !finalVideo?.simulated) {

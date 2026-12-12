@@ -39,6 +39,8 @@ const { LocalizationDubbingService, SUPPORTED_LANGUAGES } = require('./utils/loc
 const { DemoSeedService } = require('./utils/demo-seed-service');
 const { AIVideoGenerator } = require('./utils/ai-video-generator');
 const { ChannelAssetsService } = require('./utils/channel-assets-service');
+const { CharactersService } = require('./utils/characters-service');
+const { VIDEO_TYPES } = require('./utils/character-story');
 const { formatPronunciationLexicon } = require('./utils/audio-mastering-service');
 const { SSEHub } = require('./utils/sse-hub');
 const { deleteProduction } = require('./utils/production-delete');
@@ -569,6 +571,13 @@ class YouTubeAutomationAgent {
       value.motionEffect = String(body.motionEffect).toLowerCase();
     }
 
+    if (body.videoType !== undefined && body.videoType !== null && body.videoType !== '') {
+      if (!VIDEO_TYPES.includes(body.videoType)) {
+        return { valid: false, status: 400, error: 'videoType must be still, opening or animated' };
+      }
+      value.videoType = body.videoType;
+    }
+
     if (body.recipeId !== undefined && body.recipeId !== null && body.recipeId !== '') {
       try {
         const applied = applyRecipeToGeneration(body.recipeId, {
@@ -800,6 +809,62 @@ class YouTubeAutomationAgent {
 
     this.setupOperatorAPI();
     this.setupChannelAssetsAPI();
+    this.setupCharactersAPI();
+  }
+
+  setupCharactersAPI() {
+    const protect = this.requireAPIKey();
+    const service = () => {
+      const dataDir = this.demoMode && this.demoAssetsDir
+        ? this.demoAssetsDir
+        : this._currentContext().paths?.dataDir || this.dataRoot;
+      return new CharactersService(this.db, path.join(dataDir, 'channel-assets'));
+    };
+    const route = handler => async (req, res) => {
+      try {
+        return await handler(req, res);
+      } catch (error) {
+        return res.status(error.status || 500).json({ success: false, error: error.message });
+      }
+    };
+    // Drawing and writing are billed, so the demo does neither.
+    const paid = handler => route(async (req, res) => {
+      if (this.demoMode) return res.status(403).json({ success: false, error: 'Generation is disabled in interactive demo mode' });
+      return handler(req, res);
+    });
+    const generator = () => {
+      const images = this.agents?.production?.aiVideoGenerator
+        || new AIVideoGenerator(this.credentials?.credentials || {}, { db: this.db });
+      if (!images.openai && !images.gemini) throw Object.assign(new Error('Add a Gemini or OpenAI key to draw characters'), { status: 503 });
+      return images;
+    };
+
+    this.app.get('/api/characters', route(async (_req, res) =>
+      res.json({ workspaceId: this.currentWorkspaceId(), characters: await service().list() })));
+    this.app.get('/api/characters/:id/image', route(async (req, res) => {
+      const file = path.resolve(service().imagePath(req.params.id));
+      await fs.access(file).catch(() => { throw Object.assign(new Error('No picture yet'), { status: 404 }); });
+      return res.sendFile(file);
+    }));
+    this.app.post('/api/characters/describe', protect, paid(async (req, res) => {
+      const writer = this.agents?.seoOptimizer?.aiText || this.agents?.strategy?.aiText;
+      if (!writer?.isAvailable()) return res.status(503).json({ success: false, error: 'Add an AI text provider to write this' });
+      return res.json({ success: true, result: await service().describe(writer, req.body?.name, req.body?.description) });
+    }));
+    this.app.post('/api/characters', protect, route(async (req, res) => {
+      // Keeping your own picture costs nothing; drawing one does.
+      if (req.body?.keep !== true && this.demoMode) return res.status(403).json({ success: false, error: 'Generation is disabled in interactive demo mode' });
+      const result = await service().create(req.body || {}, req.body?.keep === true ? null : generator());
+      return res.status(201).json({ success: true, result });
+    }));
+    this.app.post('/api/characters/:id/draw', protect, paid(async (req, res) =>
+      res.json({ success: true, result: await service().redraw(req.params.id, generator()) })));
+    this.app.put('/api/characters/:id', protect, route(async (req, res) =>
+      res.json({ success: true, result: await service().update(req.params.id, req.body || {}) })));
+    this.app.delete('/api/characters/:id', protect, route(async (req, res) => {
+      await service().remove(req.params.id);
+      return res.json({ success: true });
+    }));
   }
 
   setupChannelAssetsAPI() {
@@ -828,7 +893,6 @@ class YouTubeAutomationAgent {
           workspaceId: this.currentWorkspaceId(),
           channelName: profile?.channel_name || '',
           art: await assets.listArt(),
-          character: await assets.getCharacter(),
           ...await assets.getAbout()
         });
       } catch (error) {
@@ -863,35 +927,6 @@ class YouTubeAutomationAgent {
       try {
         await service().deleteArt(req.params.id);
         return res.json({ success: true });
-      } catch (error) {
-        return sendError(res, error);
-      }
-    });
-
-    this.app.get('/api/channel-assets/character/image', async (_req, res) => {
-      try {
-        const file = path.resolve(service().characterPath());
-        await fs.access(file);
-        return res.sendFile(file);
-      } catch (_error) {
-        return res.status(404).json({ error: 'No character picture yet' });
-      }
-    });
-
-    this.app.put('/api/channel-assets/character', protect, async (req, res) => {
-      try {
-        return res.json({ success: true, result: await service().saveCharacter(req.body?.description) });
-      } catch (error) {
-        return sendError(res, error);
-      }
-    });
-
-    this.app.post('/api/channel-assets/character', protect, async (req, res) => {
-      try {
-        if (this.demoMode) return demoRefusal(res);
-        const generator = imageGenerator();
-        if (!generator) return res.status(503).json({ success: false, error: 'Add a Gemini or OpenAI key to make pictures' });
-        return res.status(201).json({ success: true, result: await service().generateCharacter(generator) });
       } catch (error) {
         return sendError(res, error);
       }
@@ -1305,6 +1340,7 @@ class YouTubeAutomationAgent {
         topic: bundle.strategy.topic || bundle.editorData.title || null,
         style: bundle.strategy.requestedStyle || bundle.strategy.contentType || null,
         length: bundle.strategy.requestedLengthKey || 'medium',
+        videoType: bundle.strategy.requestedVideoType,
         source: 'retry'
       });
       return res.status(202).json({ success: true, result: job });
@@ -1804,6 +1840,11 @@ class YouTubeAutomationAgent {
         if (!['short', 'medium', 'long'].includes(length)) return res.status(400).json({ error: 'Video length must be short, medium or long' });
         await this.db.setSetting('default_video_length', length);
       }
+      if (req.body?.default_video_type !== undefined) {
+        const videoType = String(req.body.default_video_type || '').trim().toLowerCase();
+        if (!VIDEO_TYPES.includes(videoType)) return res.status(400).json({ error: 'Video type must be still, opening or animated' });
+        await this.db.setSetting('default_video_type', videoType);
+      }
       if (req.body?.video_motion_effect !== undefined) {
         const motion = String(req.body.video_motion_effect || '').trim().toLowerCase();
         if (!['kenburns', 'static'].includes(motion)) return res.status(400).json({ error: 'Motion effect must be kenburns or static' });
@@ -2187,7 +2228,8 @@ class YouTubeAutomationAgent {
         jobId,
         strategyContext: input.strategyContext,
         captionStyle: input.captionStyle,
-        motionEffect: input.motionEffect
+        motionEffect: input.motionEffect,
+        videoType: input.videoType
       });
       await this.db.updateGenerationJob(jobId, {
         status: 'completed',
@@ -2253,6 +2295,8 @@ class YouTubeAutomationAgent {
       }
       generated.requestedStyle = requestedStyle;
       generated.requestedLengthKey = length;
+      // Animation costs money by the second, so it is only used when asked for.
+      generated.requestedVideoType = options.videoType || await this.db.getSetting?.('default_video_type') || 'still';
       generated.requestedLength = lengthLabels[length] || lengthLabels.medium;
       generated.angle = strategyContext.angle || generated.angle;
       generated.planRationale = strategyContext.rationale || null;

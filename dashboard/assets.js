@@ -130,51 +130,6 @@ function renderAssetArt() {
   }
 }
 
-function renderAssetCharacter() {
-  const { description, imageVersion } = assetState.data.character;
-  const box = $('#asset-character');
-  if (box !== document.activeElement) box.value = description;
-  const image = $('#asset-character-image');
-  image.hidden = !imageVersion;
-  if (imageVersion) {
-    image.src = `/api/channel-assets/character/image?workspace=${encodeURIComponent(assetState.data.workspaceId)}&v=${imageVersion}`;
-  }
-  const button = $('[data-asset-character]');
-  if (!button.disabled) button.textContent = imageVersion ? 'Draw it again' : 'Draw the character';
-}
-
-async function saveAssetCharacter() {
-  const description = $('#asset-character').value;
-  if (!assetState.data || description === assetState.data.character.description) return;
-  if (!description.trim() && assetState.data.character.imageVersion
-    && !confirm('Remove the character and its picture?')) {
-    $('#asset-character').value = assetState.data.character.description;
-    return;
-  }
-  const { result } = await api('/api/channel-assets/character', {
-    method: 'PUT',
-    body: JSON.stringify({ description })
-  });
-  assetState.data.character = result;
-  renderAssetCharacter();
-  showToast('Saved.');
-}
-
-async function drawAssetCharacter(button) {
-  button.disabled = true;
-  button.textContent = 'Drawing…';
-  try {
-    await saveAssetCharacter();
-    const { result } = await api('/api/channel-assets/character', { method: 'POST' });
-    assetState.data.character = result;
-  } catch (error) {
-    showToast(error.message, 'error');
-  } finally {
-    button.disabled = false;
-    renderAssetCharacter();
-  }
-}
-
 function renderAssetAbout() {
   for (const field of ['description', 'keywords']) {
     const box = $(`#asset-${field}`);
@@ -190,7 +145,6 @@ async function loadAssets() {
   try {
     assetState.data = await api('/api/channel-assets');
     if (assetState.words === null) assetState.words = assetState.data.channelName;
-    renderAssetCharacter();
     renderAssetArt();
     renderAssetAbout();
   } catch (error) {
@@ -268,7 +222,6 @@ $('#assets-view').addEventListener('click', async event => {
   if (!button) return;
   const { assetMake, assetDownload, assetDelete, assetWrite, assetCopy } = button.dataset;
   if (assetMake) await makeAsset(assetMake);
-  if ('assetCharacter' in button.dataset) await drawAssetCharacter(button);
   if (assetDownload) await downloadAsset(assetDownload).catch(error => showToast(error.message, 'error'));
   if (assetDelete) await deleteAsset(assetDelete);
   if (assetWrite) await writeAssetText(assetWrite, button);
@@ -284,7 +237,6 @@ $('#assets-view').addEventListener('change', async event => {
     assetState.selected[kind] = event.target.value;
     renderAssetArt();
   }
-  if (event.target.id === 'asset-character') await saveAssetCharacter().catch(error => showToast(error.message, 'error'));
   if (event.target.id === 'asset-description') await saveAssetText('description');
   if (event.target.id === 'asset-keywords') await saveAssetText('keywords');
 });

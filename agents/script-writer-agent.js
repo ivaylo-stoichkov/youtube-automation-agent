@@ -1,5 +1,6 @@
 const { Logger } = require('../utils/logger');
 const { AITextService } = require('../utils/ai-text-service');
+const { activeCharacters } = require('../utils/characters-service');
 
 class ScriptWriterAgent {
   constructor(db, credentials) {
@@ -117,8 +118,8 @@ class ScriptWriterAgent {
 
     const whatIf = String(strategy.contentType).toLowerCase() === 'whatif';
     const words = { short: 450, medium: 1400, long: 2900 }[strategy.requestedLengthKey] || 1400;
-    const character = String(await this.db.getSetting?.('channel_character') || '').trim();
-    const prompt = whatIf ? this.whatIfPrompt(strategy, words, character) : `You are writing a YouTube script plan.
+    const characters = whatIf ? await activeCharacters(this.db) : null;
+    const prompt = whatIf ? this.whatIfPrompt(strategy, words, characters) : `You are writing a YouTube script plan.
 Return only valid JSON with this exact shape:
 {
   "title": "compelling title under 100 characters",
@@ -193,7 +194,11 @@ Avoid fabricated statistics, unsupported claims, and fake urgency. List every ex
     }
   }
 
-  whatIfPrompt(strategy, words, character) {
+  whatIfPrompt(strategy, words, { main, cast }) {
+    const people = [
+      main ? `The viewer ("you")${main.name ? ` looks like ${main.name}` : ' looks like this'}, so never contradict it: ${main.description}` : '',
+      cast.length ? `These recurring characters belong to the channel. Use them by name as the other people wherever they fit: ${cast.map(item => `${item.name} (${item.description})`).join('; ')}` : ''
+    ].filter(Boolean).join('\n');
     return `You are writing a narrated "What If" story for YouTube.
 Return only valid JSON with this exact shape:
 {
@@ -212,7 +217,7 @@ Angle: ${strategy.angle}
 Audience: ${strategy.targetAudience}
 Voice: ${strategy.brandVoice || 'vivid, warm and a little funny'}
 Constraints: ${strategy.channelConstraints || 'nothing graphic, sexual or hateful'}
-${character ? `The viewer's character looks like this, so never contradict it: ${character}` : ''}
+${people}
 
 How to write it:
 - Second person, present tense: the viewer is "you" and lives it.
