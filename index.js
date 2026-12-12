@@ -1462,6 +1462,93 @@ class YouTubeAutomationAgent {
       }
     });
 
+    this.app.post('/api/content/:productionId/title-suggestions', protect, async (req, res) => {
+      if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode makes no paid requests' });
+      try {
+        const bundle = await this.db.getProductionBundle(req.params.productionId);
+        if (!bundle) return res.status(404).json({ success: false, error: 'Content not found' });
+        const text = this.agents.seoOptimizer?.aiTextService;
+        if (!text) throw new Error('No text AI is set up. Check the AI settings page.');
+        const profile = (await this.db.getChannelProfile?.()) || {};
+        const current = String(req.body?.title || bundle.editorData.title || bundle.script.title || '').trim();
+        const story = (bundle.scenes || []).map(scene => scene.scriptText).filter(Boolean).join(' ').slice(0, 4000);
+        const prompt = [
+          'You write YouTube titles for a faceless story channel.',
+          `Channel: ${profile.channel_name || profile.channelName || ''}. Audience: ${profile.target_audience || profile.targetAudience || ''}. Voice: ${profile.brand_voice || profile.brandVoice || ''}.`,
+          `Current title: "${current}"`,
+          `The video's story: ${story || bundle.script.hook || current}`,
+          'Write 8 different titles that would earn more clicks than the current one without lying about the video. Mix these approaches: a curiosity question, a bold promise, a surprising number, a short punchy line, a "what if" hypothetical. Each is 40 to 70 characters, never over 90. Plain words, no emoji, no clickbait that the video does not pay off.',
+          'Reply with only a JSON array of 8 strings.'
+        ].join('\n');
+        const raw = await spend.during(null, () => text.generateText(prompt, { maxTokens: 900, temperature: 0.9 }));
+        const match = String(raw).match(/\[[\s\S]*\]/);
+        let titles = [];
+        try { titles = JSON.parse(match ? match[0] : '[]'); } catch (_error) { titles = []; }
+        titles = titles.map(title => String(title).replace(/^["'\s]+|["'\s]+$/g, '')).filter(title => title && title.length <= 100 && title !== current).slice(0, 8);
+        if (!titles.length) throw new Error('The AI did not return usable titles. Try again.');
+        return res.json({ success: true, titles });
+      } catch (error) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.post('/api/content/:productionId/thumbnail-words', protect, async (req, res) => {
+      if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode makes no paid requests' });
+      try {
+        const bundle = await this.db.getProductionBundle(req.params.productionId);
+        if (!bundle) return res.status(404).json({ success: false, error: 'Content not found' });
+        const text = this.agents.seoOptimizer?.aiTextService;
+        if (!text) throw new Error('No text AI is set up. Check the AI settings page.');
+        const title = bundle.editorData.title || bundle.script.title;
+        const current = String(req.body?.words || '').trim();
+        const story = (bundle.scenes || []).map(scene => scene.scriptText).filter(Boolean).join(' ').slice(0, 4000);
+        const prompt = [
+          'You write the big words on YouTube thumbnails for a faceless story channel.',
+          `Video title: "${title}". Current thumbnail words: "${current}".`,
+          `The video's story: ${story || title}`,
+          'Write 10 different options for the words on the thumbnail. Each is 2 to 5 words and at most 28 characters, read in one glance on a phone. They must add curiosity or emotion and must not repeat the title. Mix: a shocked reaction, a bold claim, a number or amount, a question, a warning. No emoji. Do not promise anything the story does not show.',
+          'Reply with only a JSON array of 10 strings.'
+        ].join('\n');
+        const raw = await spend.during(null, () => text.generateText(prompt, { maxTokens: 600, temperature: 0.9 }));
+        const match = String(raw).match(/\[[\s\S]*\]/);
+        let words = [];
+        try { words = JSON.parse(match ? match[0] : '[]'); } catch (_error) { words = []; }
+        words = words.map(item => String(item).replace(/^["'\s]+|["'\s]+$/g, '')).filter(item => item && item.length <= 40 && item !== current).slice(0, 10);
+        if (!words.length) throw new Error('The AI did not return usable words. Try again.');
+        return res.json({ success: true, words });
+      } catch (error) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+    });
+
+    // A video already on YouTube: change its title there and here.
+    this.app.post('/api/content/:productionId/published-title', protect, async (req, res) => {
+      if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode changes nothing on YouTube' });
+      try {
+        const bundle = await this.db.getProductionBundle(req.params.productionId);
+        const videoId = bundle?.schedule?.youtube_id;
+        if (!videoId || bundle.schedule.status !== 'published') return res.status(409).json({ success: false, error: 'This video is not published' });
+        if (req.body?.confirmed !== true) return res.status(400).json({ success: false, error: 'Confirm the change first' });
+        const title = String(req.body.title || '').trim();
+        if (!title || title.length > 100) return res.status(400).json({ success: false, error: 'Title must be between 1 and 100 characters' });
+        if (!this.agents.publishing) throw new Error('YouTube is not connected');
+        await this.agents.publishing.setTitle(videoId, title);
+        await this.db.saveContentReview(bundle.id, {
+          status: bundle.review_status,
+          editorData: { ...bundle.editorData, title },
+          qualityChecks: bundle.qualityChecks,
+          reviewNotes: bundle.review_notes,
+          reviewedAt: bundle.reviewed_at
+        });
+        bundle.schedule.title = title;
+        bundle.schedule.metadata = { ...bundle.schedule.metadata, seo: { ...(bundle.schedule.metadata?.seo || {}), title } };
+        await this.db.updateScheduleEntry(bundle.schedule);
+        return res.json({ success: true, result: this.decorateContentBundle(await this.db.getProductionBundle(bundle.id)) });
+      } catch (error) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+    });
+
     this.app.post('/api/content/:productionId/thumbnails', protect, async (req, res) => {
       const { productionId } = req.params;
       if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode makes no paid requests' });

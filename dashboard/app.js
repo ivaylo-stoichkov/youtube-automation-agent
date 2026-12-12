@@ -1558,6 +1558,10 @@ async function openContent(productionId) {
           </div>
           <div class="editor">
             <label><span>Title</span><input name="title" maxlength="100" value="${escapeHTML(title)}" required></label>
+            ${`<div class="title-suggestions" data-title-suggestions data-published="${canReview ? 'false' : 'true'}">
+              <button type="button" class="button secondary small" data-suggest-titles="${escapeHTML(item.id)}" ${demo ? 'disabled' : ''}>Suggest better titles</button>
+              <ul class="suggestion-list" hidden></ul>
+            </div>`}
             <label><span>Description</span><textarea name="description" rows="4">${escapeHTML(description)}</textarea></label>
             <label><span>Tags</span><input name="tags" value="${escapeHTML(tags.join(', '))}"></label>
             ${experiment ? '' : renderThumbnailPanel(item)}
@@ -1662,6 +1666,10 @@ function renderThumbnailPanel(item) {
   return `<section class="experiment-panel thumbnail-panel" data-thumbnail-panel>
     <div><p class="eyebrow">THUMBNAIL</p><p>Make new ones in high-contrast colours, then pick the one to use. About $0.07 each.</p></div>
     <label><span>Words on the picture</span><input data-thumbnail-words maxlength="60" value="${escapeHTML(words)}"></label>
+    <div class="title-suggestions">
+      <button type="button" class="button secondary small" data-suggest-words="${id}" ${demo ? 'disabled' : ''}>Suggest better words</button>
+      <ul class="suggestion-list" data-word-list hidden></ul>
+    </div>
     <div class="form-actions">
       <button type="button" class="button secondary small" data-make-thumbnails="${id}" data-count="1" ${demo ? 'disabled' : ''}>Make 1 new</button>
       <button type="button" class="button secondary small" data-make-thumbnails="${id}" data-count="3" ${demo ? 'disabled' : ''}>Make 3 new</button>
@@ -2179,6 +2187,74 @@ document.addEventListener('click', async event => {
     } catch (error) {
       showToast(error.message, 'error');
     }
+    return;
+  }
+
+  const suggestWords = event.target.closest('[data-suggest-words]');
+  if (suggestWords) {
+    const list = suggestWords.closest('.title-suggestions').querySelector('[data-word-list]');
+    suggestWords.disabled = true;
+    suggestWords.textContent = 'Thinking…';
+    try {
+      const { words } = await api(`/api/content/${encodeURIComponent(suggestWords.dataset.suggestWords)}/thumbnail-words`, { method: 'POST', body: JSON.stringify({ words: $('#content-review-form [data-thumbnail-words]').value }) });
+      list.innerHTML = words.map(word => `<li><button type="button" class="button ghost small" data-use-words="${escapeHTML(word)}">${escapeHTML(word)}</button></li>`).join('');
+      list.hidden = false;
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      suggestWords.disabled = false;
+      suggestWords.textContent = 'Suggest better words';
+    }
+    return;
+  }
+
+  const useWords = event.target.closest('[data-use-words]');
+  if (useWords) {
+    $('#content-review-form [data-thumbnail-words]').value = useWords.dataset.useWords;
+    showToast('Words filled in. Press Make 1 new or Make 3 new to draw them.');
+    return;
+  }
+
+  const suggestTitles = event.target.closest('[data-suggest-titles]');
+  if (suggestTitles) {
+    const box = suggestTitles.closest('[data-title-suggestions]');
+    const list = box.querySelector('.suggestion-list');
+    const form = $('#content-review-form');
+    suggestTitles.disabled = true;
+    suggestTitles.textContent = 'Thinking…';
+    try {
+      const { titles } = await api(`/api/content/${encodeURIComponent(suggestTitles.dataset.suggestTitles)}/title-suggestions`, { method: 'POST', body: JSON.stringify({ title: form.elements.title.value }) });
+      list.innerHTML = titles.map(title => `<li><button type="button" class="button ghost small" data-use-title="${escapeHTML(title)}">${escapeHTML(title)} <span>${title.length}</span></button></li>`).join('');
+      list.hidden = false;
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      suggestTitles.disabled = false;
+      suggestTitles.textContent = 'Suggest better titles';
+    }
+    return;
+  }
+
+  const useTitle = event.target.closest('[data-use-title]');
+  if (useTitle && useTitle.closest('[data-title-suggestions]').dataset.published === 'true') {
+    const productionId = useTitle.closest('[data-title-suggestions]').querySelector('[data-suggest-titles]').dataset.suggestTitles;
+    if (confirm(`Change the title on YouTube to:\n\n${useTitle.dataset.useTitle}`)) {
+      try {
+        useTitle.disabled = true;
+        await api(`/api/content/${encodeURIComponent(productionId)}/published-title`, { method: 'POST', body: JSON.stringify({ title: useTitle.dataset.useTitle, confirmed: true }) });
+        await refreshContentDialog(productionId, 'Title changed on YouTube.');
+      } catch (error) {
+        useTitle.disabled = false;
+        showToast(error.message, 'error');
+      }
+    }
+    return;
+  }
+  if (useTitle) {
+    const input = $('#content-review-form').elements.title;
+    input.value = useTitle.dataset.useTitle;
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    showToast('Title filled in. Press Save draft to keep it.');
     return;
   }
 

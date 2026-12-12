@@ -338,6 +338,27 @@ class PublishingSchedulingAgent {
     this.logger.info(`Thumbnail uploaded for video: ${videoId}`);
   }
 
+  async setTitle(videoId, title) {
+    const current = await this.youtube.videos.list({ part: 'snippet', id: videoId });
+    const snippet = current.data.items?.[0]?.snippet;
+    if (!snippet) throw new Error(`YouTube video not found: ${videoId}`);
+    await this.youtube.videos.update({
+      part: 'snippet',
+      requestBody: {
+        id: videoId,
+        snippet: {
+          title,
+          description: snippet.description || '',
+          tags: snippet.tags || [],
+          categoryId: snippet.categoryId || '22',
+          defaultLanguage: snippet.defaultLanguage,
+          defaultAudioLanguage: snippet.defaultAudioLanguage
+        }
+      }
+    });
+    this.logger.info(`Title changed for video: ${videoId}`);
+  }
+
   async uploadThumbnail(videoId, thumbnailPath) {
     try {
       await this.setThumbnail(videoId, thumbnailPath);

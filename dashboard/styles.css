@@ -525,6 +525,10 @@ label:has(input:disabled) > span { color: var(--muted); }
 .experiment-thumb:has(input:checked) { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(110, 168, 255, .18); }
 .experiment-thumb input { width: auto; position: absolute; opacity: 0; }
 .experiment-thumb img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: var(--surface-inset); }
+.title-suggestions { display: grid; gap: 8px; }
+.suggestion-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.suggestion-list .button { width: 100%; justify-content: space-between; text-align: left; white-space: normal; }
+.suggestion-list .button span { opacity: .55; font-size: 11px; margin-left: 10px; }
 .thumbnail-option { margin: 0; }
 .thumbnail-option .form-actions { margin-top: 7px; align-items: center; }
 .experiment-thumb span { display: block; color: var(--text); font-size: 11px; margin-top: 6px; text-align: center; }
