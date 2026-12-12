@@ -1,4 +1,4 @@
-/* global api, showToast, ui, $, escapeHTML, empty, Image, navigator */
+/* global askConfirm, api, showToast, ui, $, escapeHTML, empty, Image, navigator */
 
 // Channel assets page: profile picture, banner, watermark, description and keywords.
 const ASSET_ART = {
@@ -118,6 +118,7 @@ function assetSlot(kind) {
     <div class="form-actions">
       <button type="button" class="button secondary small" data-asset-make="${kind}"${busy ? ' disabled' : ''}>${busy ? 'Making…' : item ? 'Make another' : `Make the ${spec.name.toLowerCase()}`}</button>
       ${item ? `<button type="button" class="button ghost small" data-asset-download="${kind}">Download</button>
+      ${kind === 'banner' ? `<button type="button" class="button primary small" data-asset-youtube="banner"${assetState.data?.demoMode ? ' disabled' : ''}>Put on YouTube</button>` : ''}
       <button type="button" class="button danger small" data-asset-delete="${kind}">Delete</button>` : ''}
     </div>
   </div>`;
@@ -152,6 +153,47 @@ async function loadAssets() {
   }
 }
 
+async function putBannerOnYouTube(button) {
+  const item = selectedAsset('banner');
+  if (!item) return;
+  if (!await askConfirm('Change the banner of your live YouTube channel to this picture?', { okLabel: 'Change banner' })) return;
+  button.disabled = true;
+  button.textContent = 'Sending…';
+  try {
+    const image = await loadAssetImage(item.id);
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    await drawBanner(canvas, image, assetState.words.trim(), false);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    await api('/api/channel-assets/youtube/banner', { method: 'PUT', headers: { 'Content-Type': 'image/jpeg', 'X-Confirmed': 'true' }, body: blob });
+    showToast('Banner changed on YouTube. It can take a few minutes to show.');
+  } catch (error) {
+    showToast(error.message, 'error');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Put on YouTube';
+  }
+}
+
+async function putAboutOnYouTube(button) {
+  const description = $('#asset-description').value.trim();
+  const keywords = $('#asset-keywords').value.trim();
+  if (!description && !keywords) return showToast('Write a description or keywords first.', 'warning');
+  if (!await askConfirm('Change the description and keywords of your live YouTube channel to what is shown here?', { okLabel: 'Update channel' })) return;
+  button.disabled = true;
+  button.textContent = 'Updating…';
+  try {
+    await api('/api/channel-assets/youtube', { method: 'POST', body: JSON.stringify({ description, keywords, confirmed: true }) });
+    showToast('Channel description and keywords updated on YouTube.');
+  } catch (error) {
+    showToast(error.message, 'error');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Update on YouTube';
+  }
+}
+
 async function makeAsset(kind) {
   assetState.busy.add(kind);
   renderAssetArt();
@@ -172,7 +214,7 @@ async function makeAsset(kind) {
 
 async function deleteAsset(kind) {
   const item = selectedAsset(kind);
-  if (!item || !confirm(`Delete this ${ASSET_ART[kind].name.toLowerCase()}? This cannot be undone.`)) return;
+  if (!item || !await askConfirm(`Delete this ${ASSET_ART[kind].name.toLowerCase()}? This cannot be undone.`)) return;
   try {
     await api(`/api/channel-assets/art/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
     delete assetState.selected[kind];
@@ -199,7 +241,7 @@ async function saveAssetText(field) {
 }
 
 async function writeAssetText(field, button) {
-  if ($(`#asset-${field}`).value && !confirm(`Replace the current ${field}?`)) return;
+  if ($(`#asset-${field}`).value && !await askConfirm(`Replace the current ${field}?`)) return;
   button.disabled = true;
   button.textContent = 'Writing…';
   try {
@@ -220,7 +262,9 @@ async function writeAssetText(field, button) {
 $('#assets-view').addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
-  const { assetMake, assetDownload, assetDelete, assetWrite, assetCopy } = button.dataset;
+  const { assetMake, assetDownload, assetDelete, assetWrite, assetCopy, assetYoutube } = button.dataset;
+  if (assetYoutube === 'banner') await putBannerOnYouTube(button);
+  if (assetYoutube === 'about') await putAboutOnYouTube(button);
   if (assetMake) await makeAsset(assetMake);
   if (assetDownload) await downloadAsset(assetDownload).catch(error => showToast(error.message, 'error'));
   if (assetDelete) await deleteAsset(assetDelete);

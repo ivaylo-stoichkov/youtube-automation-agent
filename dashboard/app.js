@@ -531,20 +531,40 @@ function renderCalendar(schedule) {
   renderSchedule(entries.get(ui.calendarDay) || schedule, '#calendar-list');
 }
 
+const IDEA_CHECKS = [
+  ['excites', 'Does this excite you? If you are bored by it, it shows.'],
+  ['feasible', 'Is it feasible to make with this tool?'],
+  ['evidence', 'Is there evidence it works? Similar videos on YouTube got views.'],
+  ['packageable', 'Can you package it? A strong title and a thumbnail are obvious.'],
+  ['broad', 'Does it have broad appeal, not a tiny niche?']
+];
+const IDEA_CHECK_LABELS = { excites: 'Excites me', feasible: 'Feasible', evidence: 'Proven', packageable: 'Packageable', broad: 'Broad appeal' };
+
 function renderIdeas(ideas) {
   const container = $('#idea-list');
   if (!ideas.length) {
     container.innerHTML = empty('Add promising topics here before spending generation credits.');
     return;
   }
-  container.innerHTML = ideas.map(idea => `
+  container.innerHTML = ideas.map(idea => {
+    const checks = idea.checks || {};
+    const score = IDEA_CHECKS.filter(([key]) => checks[key] === true).length;
+    const checklist = idea.status === 'backlog' ? `
+      <div class="idea-checks" role="group" aria-label="Is this idea worth making?">
+        ${IDEA_CHECKS.map(([key, text]) => `<label title="${escapeHTML(text)}"><input type="checkbox" data-idea-check="${escapeHTML(idea.id)}" data-key="${key}" ${checks[key] === true ? 'checked' : ''}> ${escapeHTML(IDEA_CHECK_LABELS[key])}</label>`).join('')}
+        <span class="idea-score ${score >= 4 ? 'good' : score >= 2 ? 'ok' : ''}">${score}/5</span>
+        <button type="button" class="text-button" data-suggest-checks="${escapeHTML(idea.id)}" ${ui.state.system.demoMode ? 'disabled' : ''}>Suggest answers</button>
+      </div>
+      ${checks.notes ? `<p class="idea-check-note">${escapeHTML(checks.notes)}</p>` : ''}` : '';
+    return `
     <article class="idea-card">
-      <div class="idea-meta"><strong>${escapeHTML(idea.topic)}</strong><div class="meta-line">${escapeHTML(idea.angle || idea.rationale || 'No angle added')} · ${statusChip(idea.status)}</div></div>
+      <div class="idea-meta"><strong>${escapeHTML(idea.topic)}</strong><div class="meta-line">${escapeHTML(idea.angle || idea.rationale || 'No angle added')} · ${statusChip(idea.status)}</div>${checklist}</div>
       <div class="idea-actions">
         ${idea.status === 'backlog' ? `<button class="button secondary small" data-generate-idea="${escapeHTML(idea.id)}" ${ui.state.system.demoMode || ui.state.system.setupRequired ? 'disabled' : ''}>Generate</button>` : ''}
         <button class="button ghost small" data-delete-idea="${escapeHTML(idea.id)}" ${ui.state.system.demoMode ? 'disabled' : ''} aria-label="Delete idea">Delete</button>
       </div>
-    </article>`).join('');
+    </article>`;
+  }).join('');
 }
 
 function renderAnalytics(analytics, learning = {}) {
@@ -1956,8 +1976,40 @@ document.addEventListener('click', async event => {
     return;
   }
 
+  const checkBox = event.target.closest('[data-idea-check]');
+  if (checkBox) {
+    const found = ui.state.ideas.find(item => item.id === checkBox.dataset.ideaCheck);
+    if (!found) return;
+    found.checks = { ...(found.checks || {}), [checkBox.dataset.key]: checkBox.checked };
+    renderIdeas(ui.state.ideas);
+    api(`/api/ideas/${encodeURIComponent(found.id)}`, { method: 'PATCH', body: JSON.stringify({ checks: found.checks }) })
+      .catch(error => showToast(error.message, 'error'));
+    return;
+  }
+
+  const suggestChecks = event.target.closest('[data-suggest-checks]');
+  if (suggestChecks) {
+    suggestChecks.disabled = true;
+    suggestChecks.textContent = 'Thinking…';
+    try {
+      const data = await api(`/api/ideas/${encodeURIComponent(suggestChecks.dataset.suggestChecks)}/check-suggestions`, { method: 'POST', body: '{}' });
+      const found = ui.state.ideas.find(item => item.id === suggestChecks.dataset.suggestChecks);
+      if (found && data.result) found.checks = data.result.checks;
+      showToast('Answers suggested. Change any that you disagree with.');
+    } catch (error) {
+      showToast(error.message, 'error');
+    }
+    renderIdeas(ui.state.ideas);
+    return;
+  }
+
   const idea = event.target.closest('[data-generate-idea]');
-  if (idea) openIdea(idea.dataset.generateIdea);
+  if (idea) {
+    const found = ui.state.ideas.find(item => item.id === idea.dataset.generateIdea);
+    const score = IDEA_CHECKS.filter(([key]) => found?.checks?.[key] === true).length;
+    if (score < 4 && !await askConfirm(`This idea scores ${score} out of 5 on the worth-making check. Ideas that pass at least 4 are much more likely to get views.\n\nMake it anyway?`, { okLabel: 'Make it anyway' })) return;
+    openIdea(idea.dataset.generateIdea);
+  }
 
   const resume = event.target.closest('[data-resume-job]');
   if (resume) {

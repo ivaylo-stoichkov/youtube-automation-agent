@@ -1030,3 +1030,11 @@ kbd { font-family: var(--font-sans); border: 1px solid var(--line-strong); paddi
 .ask-body p { margin: 0; white-space: pre-wrap; }
 .ask-input { width: 100%; margin-top: 6px; }
 .ask-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+
+/* Idea worth-making check */
+.idea-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 10px; font-size: 13px; color: var(--muted, #9aa4b2); }
+.idea-checks label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.idea-score { font-weight: 640; padding: 1px 8px; border-radius: 999px; background: #ffffff12; }
+.idea-score.ok { background: #d9a52b26; color: #e6b84a; }
+.idea-score.good { background: #3fb95033; color: #5fd47a; }
+.idea-check-note { margin: 6px 0 0; font-size: 12.5px; color: var(--muted, #9aa4b2); }

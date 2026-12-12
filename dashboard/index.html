@@ -409,7 +409,7 @@
         <p class="panel-note asset-character-link">The people drawn into your videos are on the <a href="#characters" data-go="characters">Characters page</a>.</p>
         <article class="panel">
           <div class="panel-heading"><div><p class="eyebrow">YouTube channel art</p><h2>Pictures</h2></div></div>
-          <p class="panel-note">Made from your channel profile with your image key, which is billed for each picture. Download it, then upload it in YouTube Studio under Customisation.</p>
+          <p class="panel-note">Made from your channel profile with your image key, which is billed for each picture. The banner can be sent straight to YouTube with <strong>Put on YouTube</strong>. The profile picture and watermark have to be downloaded and uploaded in YouTube Studio under Customisation.</p>
           <label class="asset-notes"><span class="field-caption">What should it show? (optional)</span><input id="asset-art-notes" maxlength="300" placeholder="A friendly fox reading a storybook"></label>
           <div id="asset-art" class="asset-art"></div>
         </article>
@@ -420,7 +420,8 @@
           <div class="form-actions"><button type="button" class="button secondary small" data-asset-write="description">Write the description</button><button type="button" class="button ghost small" data-asset-copy="asset-description">Copy</button></div>
           <label><span>Channel keywords</span><textarea id="asset-keywords" rows="3" maxlength="500"></textarea><small>Separate with commas. YouTube allows 500 characters.</small></label>
           <div class="form-actions"><button type="button" class="button secondary small" data-asset-write="keywords">Suggest keywords</button><button type="button" class="button ghost small" data-asset-copy="asset-keywords">Copy</button></div>
-          <p class="panel-note">Edits save when you leave a box. Keywords go in YouTube Studio under Settings, Channel.</p>
+          <div class="form-actions"><button type="button" class="button primary small" data-asset-youtube="about">Update on YouTube</button></div>
+          <p class="panel-note">Edits save when you leave a box. <strong>Update on YouTube</strong> sends the description and keywords to your live channel. The channel name, profile picture and watermark can only be changed in YouTube Studio under Customisation.</p>
         </article>
       </section>
 
@@ -485,6 +486,7 @@
       <section id="settings-view" class="view">
         <form id="profile-form" class="panel settings-form">
           <h2>Channel profile</h2>
+          <p class="panel-note">To change your channel's description, keywords or banner on YouTube, go to <a href="#assets" data-go="assets">Channel assets</a>. This page only holds the settings this app uses.</p>
           <div class="form-grid">
             <label><span>Channel name</span><input name="channelName" maxlength="120" required></label>
             <label><span>Default format</span><select name="defaultStyle"><option value="explainer">Explainer</option><option value="tutorial">Tutorial</option><option value="list">List</option><option value="review">Review</option><option value="story">Story</option><option value="whatif">What If story</option></select></label>

@@ -174,10 +174,10 @@ class YouTubeAutomationAgent {
 
   applyTextModelOverride(modelOverride) {
     const services = [
-      this.agents?.strategy?.aiText,
-      this.agents?.scriptWriter?.aiText,
-      this.agents?.seoOptimizer?.aiText,
-      this.engagement?.aiText,
+      this.agents?.strategy?.aiTextService,
+      this.agents?.scriptWriter?.aiTextService,
+      this.agents?.seoOptimizer?.aiTextService,
+      this.engagement?.aiTextService,
       this.localization?.aiTextService
     ].filter(Boolean);
     for (const svc of services) {
@@ -869,7 +869,7 @@ class YouTubeAutomationAgent {
       return res.sendFile(file);
     }));
     this.app.post('/api/characters/describe', protect, paid(async (req, res) => {
-      const writer = this.agents?.seoOptimizer?.aiText || this.agents?.strategy?.aiText;
+      const writer = this.agents?.seoOptimizer?.aiTextService || this.agents?.strategy?.aiTextService;
       if (!writer?.isAvailable()) return res.status(503).json({ success: false, error: 'Add an AI text provider to write this' });
       return res.json({ success: true, result: await service().describe(writer, req.body?.name, req.body?.description) });
     }));
@@ -991,7 +991,7 @@ class YouTubeAutomationAgent {
         : this._currentContext().paths?.dataDir || this.dataRoot;
       return new ChannelAssetsService(this.db, path.join(dataDir, 'channel-assets'));
     };
-    const textService = () => this.agents?.seoOptimizer?.aiText || this.agents?.strategy?.aiText;
+    const textService = () => this.agents?.seoOptimizer?.aiTextService || this.agents?.strategy?.aiTextService;
     const imageGenerator = () => {
       const generator = this.agents?.production?.aiVideoGenerator
         || new AIVideoGenerator(this.credentials?.credentials || {}, { db: this.db });
@@ -1044,6 +1044,37 @@ class YouTubeAutomationAgent {
         return res.json({ success: true });
       } catch (error) {
         return sendError(res, error);
+      }
+    });
+
+    this.app.post('/api/channel-assets/youtube', protect, async (req, res) => {
+      try {
+        if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode changes nothing on YouTube' });
+        if (req.body?.confirmed !== true) return res.status(400).json({ success: false, error: 'Confirm the change first' });
+        if (!this.agents.publishing?.youtube) return res.status(409).json({ success: false, error: 'YouTube is not connected' });
+        const about = await service().getAbout();
+        const description = String(req.body.description ?? about.description).trim();
+        const keywords = String(req.body.keywords ?? about.keywords).trim();
+        if (description.length > 1000) return res.status(400).json({ success: false, error: 'YouTube allows 1,000 characters in the channel description' });
+        if (keywords.length > 500) return res.status(400).json({ success: false, error: 'YouTube allows 500 characters of channel keywords' });
+        await service().saveAbout({ description, keywords });
+        await this.agents.publishing.setChannelAbout({ description, keywords });
+        return res.json({ success: true });
+      } catch (error) {
+        return res.status(error.status || 400).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.put('/api/channel-assets/youtube/banner', protect, express.raw({ type: ['image/jpeg', 'image/png'], limit: '6mb' }), async (req, res) => {
+      try {
+        if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode changes nothing on YouTube' });
+        if (req.get('x-confirmed') !== 'true') return res.status(400).json({ success: false, error: 'Confirm the change first' });
+        if (!this.agents.publishing?.youtube) return res.status(409).json({ success: false, error: 'YouTube is not connected' });
+        if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ success: false, error: 'Send the banner picture as a JPEG or PNG' });
+        await this.agents.publishing.setChannelBanner(req.body, req.get('content-type').split(';')[0]);
+        return res.json({ success: true });
+      } catch (error) {
+        return res.status(error.status || 400).json({ success: false, error: error.message });
       }
     });
 
@@ -1149,9 +1180,9 @@ class YouTubeAutomationAgent {
             videoProviders: this.agents.production?.aiVideoGenerator?.mediaGeneration?.listProviders() || [],
             ttsProviders: (this.agents.production?.aiVideoGenerator || new AIVideoGenerator(this.credentials?.credentials || {}, { db: this.db })).listTTSProviders(),
             textProvider: {
-              provider: this.agents.strategy?.aiText?.providerName || null,
-              model: this.agents.strategy?.aiText?.model || null,
-              defaultModel: this.agents.strategy?.aiText?.defaultModel || null
+              provider: this.agents.strategy?.aiTextService?.providerName || null,
+              model: this.agents.strategy?.aiTextService?.model || null,
+              defaultModel: this.agents.strategy?.aiTextService?.defaultModel || null
             },
             stockBrollAvailable: Boolean(
               this.credentials?.credentials?.pexels?.apiKey || process.env.PEXELS_API_KEY ||
@@ -2125,6 +2156,39 @@ class YouTubeAutomationAgent {
       if (!topic || topic.length > 200) return res.status(400).json({ error: 'A topic of 200 characters or less is required' });
       const idea = await this.db.createContentIdea({ ...req.body, topic });
       return res.status(201).json({ success: true, result: idea });
+    });
+
+    this.app.post('/api/ideas/:ideaId/check-suggestions', protect, async (req, res) => {
+      if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode makes no paid requests' });
+      try {
+        const idea = (await this.db.listContentIdeas()).find(item => item.id === req.params.ideaId);
+        if (!idea) return res.status(404).json({ success: false, error: 'Idea not found' });
+        const text = this.agents.seoOptimizer?.aiTextService;
+        if (!text) throw new Error('No text AI is set up. Check the AI settings page.');
+        const profile = (await this.db.getChannelProfile?.()) || {};
+        const radar = ((await this.db.listContentOpportunities?.({ limit: 12 })) || []).map(item => `- ${item.title || item.topic || ''}${item.outlierMultiplier ? ` (${item.outlierMultiplier.toFixed(1)}x the channel's median)` : ''}`).join('\n');
+        const prompt = [
+          'You judge video ideas for a faceless YouTube story channel, honestly and briefly.',
+          `Channel: ${profile.channel_name || profile.channelName || ''}. Audience: ${profile.target_audience || profile.targetAudience || ''}.`,
+          `Idea: "${idea.topic}". Angle: ${idea.angle || idea.rationale || 'none'}.`,
+          radar ? `Videos from the outlier radar that did well on other channels:\n${radar}` : 'There are no outlier-radar videos to compare against.',
+          'Answer five yes/no questions: excites (would the channel owner be excited to make it), feasible (can it be made as an animated faceless video with this tool), evidence (do the radar videos above, or well-known videos you are sure exist, show this title style or topic gets views; say false if you cannot point to any), packageable (is there an obvious strong title and thumbnail), broad (does it appeal to a large audience, not a tiny niche).',
+          'Reply with only JSON: {"excites":bool,"feasible":bool,"evidence":bool,"packageable":bool,"broad":bool,"notes":"one sentence of 25 words or fewer on the weakest point"}'
+        ].join('\n');
+        const raw = await spend.during(null, () => text.generateText(prompt, { maxTokens: 400, temperature: 0.3 }));
+        const match = String(raw).match(/\{[\s\S]*\}/);
+        let parsed = {};
+        try { parsed = JSON.parse(match ? match[0] : '{}'); } catch (_error) { parsed = {}; }
+        const keys = ['excites', 'feasible', 'evidence', 'packageable', 'broad'];
+        if (!keys.some(key => typeof parsed[key] === 'boolean')) throw new Error('The AI did not return usable answers. Try again.');
+        const checks = { ...idea.checks };
+        keys.forEach(key => { if (typeof parsed[key] === 'boolean') checks[key] = parsed[key]; });
+        checks.notes = String(parsed.notes || '').slice(0, 240);
+        const saved = await this.db.updateContentIdea(idea.id, { checks });
+        return res.json({ success: true, result: saved });
+      } catch (error) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
     });
 
     this.app.patch('/api/ideas/:ideaId', protect, async (req, res) => {

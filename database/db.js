@@ -699,6 +699,7 @@ class Database {
       await this.executeQuery(tableQuery);
     }
 
+    await this.ensureColumns('content_ideas', { checks: 'TEXT' });
     await this.ensureColumns('production_scenes', {
       narration_provider: 'TEXT',
       narration_model: 'TEXT',
@@ -730,7 +731,7 @@ class Database {
   }
 
   async ensureColumns(tableName, columns) {
-    const allowedTables = new Set(['production_scenes', 'channel_strategies', 'discoverability_audits', 'shorts_clips', 'content_provenance']);
+    const allowedTables = new Set(['content_ideas', 'production_scenes', 'channel_strategies', 'discoverability_audits', 'shorts_clips', 'content_provenance']);
     if (!allowedTables.has(tableName)) throw new Error(`Unsupported migration table: ${tableName}`);
     const existing = new Set((await this.getAllRows(`PRAGMA table_info(${tableName})`)).map(column => column.name));
     for (const [columnName, definition] of Object.entries(columns)) {
@@ -1679,11 +1680,20 @@ class Database {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [id, idea.topic, idea.angle || null, idea.style || 'explainer', idea.status || 'backlog', idea.rationale || null, idea.scheduledFor || null]
     );
-    return this.getRow('SELECT * FROM content_ideas WHERE id = ?', [id]);
+    return this.mapIdea(await this.getRow('SELECT * FROM content_ideas WHERE id = ?', [id]));
+  }
+
+  // The idea check is stored as JSON: { excites, feasible, evidence, packageable, broad, notes }.
+  mapIdea(row) {
+    if (!row) return row;
+    let checks = {};
+    try { checks = row.checks ? JSON.parse(row.checks) : {}; } catch (_error) { checks = {}; }
+    return { ...row, checks };
   }
 
   async listContentIdeas() {
-    return this.getAllRows("SELECT * FROM content_ideas WHERE status != 'archived' ORDER BY COALESCE(scheduled_for, '9999-12-31'), created_at DESC");
+    const rows = await this.getAllRows("SELECT * FROM content_ideas WHERE status != 'archived' ORDER BY COALESCE(scheduled_for, '9999-12-31'), created_at DESC");
+    return rows.map(row => this.mapIdea(row));
   }
 
   async deleteOperatorRun(id) {
@@ -1706,7 +1716,7 @@ class Database {
     if (!current) return null;
     await this.executeQuery(
       `UPDATE content_ideas SET topic = ?, angle = ?, style = ?, status = ?,
-       rationale = ?, scheduled_for = ?, updated_at = datetime('now') WHERE id = ?`,
+       rationale = ?, scheduled_for = ?, checks = ?, updated_at = datetime('now') WHERE id = ?`,
       [
         changes.topic ?? current.topic,
         changes.angle ?? current.angle,
@@ -1714,10 +1724,11 @@ class Database {
         changes.status ?? current.status,
         changes.rationale ?? current.rationale,
         changes.scheduledFor === undefined ? current.scheduled_for : changes.scheduledFor,
+        changes.checks === undefined ? current.checks : JSON.stringify(changes.checks),
         id
       ]
     );
-    return this.getRow('SELECT * FROM content_ideas WHERE id = ?', [id]);
+    return this.mapIdea(await this.getRow('SELECT * FROM content_ideas WHERE id = ?', [id]));
   }
 
   async getChannelStrategy() {

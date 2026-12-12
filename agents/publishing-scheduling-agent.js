@@ -338,6 +338,46 @@ class PublishingSchedulingAgent {
     this.logger.info(`Thumbnail uploaded for video: ${videoId}`);
   }
 
+  // YouTube wants channel keywords as one string, with multi-word phrases in quotes.
+  static formatChannelKeywords(keywords) {
+    return String(keywords || '').split(',').map(word => word.trim().replace(/"/g, '')).filter(Boolean)
+      .map(word => (/\s/.test(word) ? `"${word}"` : word)).join(' ');
+  }
+
+  async getOwnChannel() {
+    const list = await this.youtube.channels.list({ part: 'id,brandingSettings', mine: true });
+    const channel = list.data.items?.[0];
+    if (!channel) throw new Error('No YouTube channel was found for the connected account');
+    channel.brandingSettings = channel.brandingSettings || {};
+    channel.brandingSettings.channel = channel.brandingSettings.channel || {};
+    return channel;
+  }
+
+  async saveBranding(channel) {
+    await this.youtube.channels.update({
+      part: 'brandingSettings',
+      requestBody: { id: channel.id, brandingSettings: channel.brandingSettings }
+    });
+  }
+
+  async setChannelAbout({ description, keywords }) {
+    const channel = await this.getOwnChannel();
+    if (description !== undefined) channel.brandingSettings.channel.description = description;
+    if (keywords !== undefined) channel.brandingSettings.channel.keywords = PublishingSchedulingAgent.formatChannelKeywords(keywords);
+    await this.saveBranding(channel);
+    this.logger.info('Channel description and keywords changed on YouTube');
+  }
+
+  async setChannelBanner(buffer, mimeType = 'image/jpeg') {
+    const { Readable } = require('stream');
+    const uploaded = await this.youtube.channelBanners.insert({ media: { mimeType, body: Readable.from(buffer) } });
+    if (!uploaded.data?.url) throw new Error('YouTube did not accept the banner picture');
+    const channel = await this.getOwnChannel();
+    channel.brandingSettings.image = { ...(channel.brandingSettings.image || {}), bannerExternalUrl: uploaded.data.url };
+    await this.saveBranding(channel);
+    this.logger.info('Channel banner changed on YouTube');
+  }
+
   async setDetails(videoId, { title, description, tags }) {
     const current = await this.youtube.videos.list({ part: 'snippet', id: videoId });
     const snippet = current.data.items?.[0]?.snippet;
