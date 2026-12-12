@@ -101,7 +101,7 @@ class SEOOptimizerAgent {
 Return only valid JSON with this exact shape:
 {
   "title": "SEO title under 100 characters",
-  "description": "YouTube description with useful summary and timestamps if relevant",
+  "description": "YouTube description, plain text with real line breaks written as \\n",
   "tags": ["tag"]
 }
 
@@ -111,6 +111,7 @@ Angle: ${strategy.angle}
 Content type: ${strategy.contentType}
 Target audience: ${strategy.targetAudience}
 Keywords: ${(strategy.keywords || []).join(', ')}
+Description rules: the first two lines (under 150 characters) hook the viewer and use the main keywords; then a blank line; then 2 to 3 sentences about what happens in the story; then a blank line; then one question for the comments and one line asking to subscribe; then a blank line; then 3 to 5 hashtags on their own line. Separate every part with \\n\\n. No timestamps or chapters, no placeholders in square brackets, no disclaimers about the format.
 Keep tags under YouTube's 500 character total guidance. Avoid fabricated statistics and unsupported claims.`;
 
     try {

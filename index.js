@@ -1492,6 +1492,37 @@ class YouTubeAutomationAgent {
       }
     });
 
+    this.app.post('/api/content/:productionId/description-suggestion', protect, async (req, res) => {
+      if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode makes no paid requests' });
+      try {
+        const bundle = await this.db.getProductionBundle(req.params.productionId);
+        if (!bundle) return res.status(404).json({ success: false, error: 'Content not found' });
+        const text = this.agents.seoOptimizer?.aiTextService;
+        if (!text) throw new Error('No text AI is set up. Check the AI settings page.');
+        const profile = (await this.db.getChannelProfile?.()) || {};
+        const title = String(req.body?.title || bundle.editorData.title || bundle.script.title || '').trim();
+        const story = (bundle.scenes || []).map(scene => scene.scriptText).filter(Boolean).join(' ').slice(0, 6000);
+        const prompt = [
+          'Write the YouTube description for this video. Reply with the description text only, as plain text, with real line breaks.',
+          `Channel: ${profile.channel_name || profile.channelName || ''}. Audience: ${profile.target_audience || profile.targetAudience || ''}. Voice: ${profile.brand_voice || profile.brandVoice || ''}.`,
+          `Video title: "${title}"`,
+          `The video's story: ${story || bundle.script.hook || title}`,
+          'Format, in this order, with one blank line between parts:',
+          '1. Two short lines that hook the viewer and use the main keywords from the title (the first 150 characters decide who clicks).',
+          '2. Two to three sentences saying what happens in the story, without spoiling the ending.',
+          '3. One question inviting an answer in the comments, then one line asking people to subscribe for more stories like this.',
+          '4. Three to five hashtags on one line.',
+          'Rules: under 1,200 characters. No timestamps or chapters. No square-bracket placeholders. No disclaimers about the format or what the video does not claim. No invented statistics or facts. No emoji.'
+        ].join('\n');
+        const raw = await spend.during(null, () => text.generateText(prompt, { maxTokens: 900, temperature: 0.7 }));
+        const description = String(raw).replace(/^```\w*\s*|```\s*$/g, '').replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (description.length < 80 || /\[[^\]]*\]/.test(description)) throw new Error('The AI did not return a usable description. Try again.');
+        return res.json({ success: true, description: description.slice(0, 5000) });
+      } catch (error) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+    });
+
     this.app.post('/api/content/:productionId/thumbnail-words', protect, async (req, res) => {
       if (this.demoMode) return res.status(403).json({ success: false, error: 'Demo mode makes no paid requests' });
       try {

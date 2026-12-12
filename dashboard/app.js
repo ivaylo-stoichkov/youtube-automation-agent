@@ -1567,6 +1567,9 @@ async function openContent(productionId) {
               <ul class="suggestion-list" hidden></ul>
             </div>`}
             <label><span>Description</span><textarea name="description" rows="4">${escapeHTML(description)}</textarea></label>
+            <div class="title-suggestions">
+              <button type="button" class="button secondary small" data-suggest-description="${escapeHTML(item.id)}" ${demo ? 'disabled' : ''}>Write a better description</button>
+            </div>
             <label><span>Tags</span><input name="tags" value="${escapeHTML(tags.join(', '))}"></label>
             ${experiment ? '' : renderThumbnailPanel(item)}
             ${experiment ? `<section class="experiment-panel">
@@ -2211,6 +2214,26 @@ document.addEventListener('click', async event => {
         updateYouTube.textContent = 'Update on YouTube';
         showToast(error.message, 'error');
       }
+    }
+    return;
+  }
+
+  const suggestDescription = event.target.closest('[data-suggest-description]');
+  if (suggestDescription) {
+    const form = $('#content-review-form');
+    if (form.elements.description.value.trim() && !confirm('Replace the description in the box with a new one? Nothing is saved or sent until you press Save draft or Update on YouTube.')) return;
+    suggestDescription.disabled = true;
+    suggestDescription.textContent = 'Writing…';
+    try {
+      const { description } = await api(`/api/content/${encodeURIComponent(suggestDescription.dataset.suggestDescription)}/description-suggestion`, { method: 'POST', body: JSON.stringify({ title: form.elements.title.value }) });
+      form.elements.description.value = description;
+      form.elements.description.rows = 10;
+      showToast($('[data-update-youtube]') ? 'New description filled in. Press Update on YouTube to send it.' : 'New description filled in. Press Save draft to keep it.');
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      suggestDescription.disabled = false;
+      suggestDescription.textContent = 'Write a better description';
     }
     return;
   }
