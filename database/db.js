@@ -1884,10 +1884,10 @@ class Database {
         entry.status,
         entry.priority ?? null,
         entry.metadata ? JSON.stringify(entry.metadata) : null,
-        entry.youtubeId || null,
-        entry.youtubeUrl || null,
-        entry.publishedAt || null,
-        entry.error || null,
+        entry.youtubeId || entry.youtube_id || null,
+        entry.youtubeUrl || entry.youtube_url || null,
+        entry.publishedAt || entry.published_at || null,
+        entry.error || entry.error_message || null,
         entry.id
       ]
     );
